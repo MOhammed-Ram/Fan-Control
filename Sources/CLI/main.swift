@@ -142,7 +142,7 @@ case "turbo":
     } else {
         print("⚡️ Emergency Turbo engaged: All fans commanded to 100% max speed.")
         if !isRoot && isHelper {
-            print("ℹ️ Note: The helper daemon's 4-second safety watchdog will return fans to automatic mode unless --hold is passed (or 'fan-curve-ctl curve' is used).")
+            print("ℹ️ Note: The helper daemon's 6-second safety watchdog will return fans to automatic mode unless --hold is passed (or 'fan-curve-ctl curve' is used).")
         }
     }
 
@@ -208,7 +208,7 @@ case "set":
         print("🔒 Holding target fan speed(s). Press Ctrl+C to restore macOS automatic mode.")
         runHoldLoop(targets: targets)
     } else if !isRoot && isHelper {
-        print("ℹ️ Note: The helper daemon's 4-second safety watchdog will return fans to automatic mode unless --hold is passed (or 'fan-curve-ctl curve' is used).")
+        print("ℹ️ Note: The helper daemon's 6-second safety watchdog will return fans to automatic mode unless --hold is passed (or 'fan-curve-ctl curve' is used).")
     }
 
 case "curve":

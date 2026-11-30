@@ -227,7 +227,7 @@ private struct FanGaugeCard: View {
                         style: StrokeStyle(lineWidth: 10, lineCap: .round)
                     )
                     .rotationEffect(.degrees(90))
-                    .animation(.easeInOut(duration: 0.5), value: fan.percentage)
+                    .animation(.easeInOut(duration: 0.2), value: Int(fan.percentage))
 
                 // Center RPM Readout
                 VStack(spacing: 2) {

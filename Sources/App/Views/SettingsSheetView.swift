@@ -411,6 +411,29 @@ public struct SettingsSheetView: View {
                                 }
                             }
                             .pickerStyle(.radioGroup)
+
+                            Divider()
+
+                            Text("Menu Bar Fan Icon Animation (Energy Impact):")
+                                .font(.subheadline)
+
+                            Picker("", selection: Binding(
+                                get: { manager.menuBarAnimationMode },
+                                set: {
+                                    manager.menuBarAnimationMode = $0
+                                    manager.saveSettings()
+                                }
+                            )) {
+                                ForEach(MenuBarAnimationMode.allCases) { mode in
+                                    Text(mode.shortName).tag(mode)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+
+                            Text("• Static: Zero animation wakeups (lowest CPU & best battery).\n• Eco (Recommended): 15 FPS pre-rasterized spin on AC; automatically pauses to Static on Battery, Low Power Mode, or 0 RPM.\n• Smooth: 30 FPS on AC, 15 FPS on Battery, pauses in Low Power Mode.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
                         }
                         .padding(8)
                     }
@@ -584,7 +607,7 @@ public struct SettingsSheetView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("• Direct AppleSMC & IOHID telemetry for CPU Cores, GPU Die, Battery, and NAND Storage.")
                                 Text("• Monotone Catmull-Rom spline fan curves with hysteresis deadband and acoustic slew-rate limiting.")
-                                Text("• 120Hz ProMotion Menu Bar status item, independent Left/Right fan control, and Clamshell sleep safety.")
+                                Text("• Low-power adaptive Menu Bar engine, independent Left/Right fan control, and Clamshell sleep safety.")
                             }
                             .font(.caption)
                             .foregroundColor(.secondary)
@@ -613,11 +636,11 @@ public struct SettingsSheetView: View {
 
 public enum AppVersionInfo {
     public static var shortVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.8.0"
     }
 
     public static var buildNumber: String {
-        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "8"
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "9"
     }
 
     public static var formattedVersion: String {
@@ -685,7 +708,7 @@ public struct AboutSheetView: View {
             VStack(alignment: .leading, spacing: 8) {
                 InfoRow(title: "Architecture", value: "Apple Silicon (arm64)")
                 InfoRow(title: "SMC Interface", value: "AppleSMC Direct (F0md + F0Tg)")
-                InfoRow(title: "Menu Bar Rendering", value: "120Hz ProMotion Adaptive (0.75° step)")
+                InfoRow(title: "Menu Bar Rendering", value: manager.menuBarAnimationMode.shortName + " (Pre-Rasterized 2x)")
                 InfoRow(title: "Active Sensors", value: "\(sensors_get_count()) IOHID + SMC Die Sensors")
                 InfoRow(title: "Hardware Fans", value: "\(manager.fans.count) Controllable Fans")
                 InfoRow(title: "Control Privilege", value: manager.hasHardwareControl ? "Active (Helper Connected)" : "Monitor Mode")

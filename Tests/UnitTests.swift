@@ -221,6 +221,17 @@ suite("ShellEscaping — Injection Resistance (POSIX & AppleScript)") {
     check(escaped == "a\\\\b\\\"c", "AppleScript escapes backslashes before double quotes")
 }
 
+suite("MenuBarAnimationMode — Energy-Aware FPS Policy") {
+    check(MenuBarAnimationMode.off.targetFPS(isOnBattery: false, isLowPowerMode: false) == 0, "Static mode always returns 0 FPS on AC")
+    check(MenuBarAnimationMode.off.targetFPS(isOnBattery: true, isLowPowerMode: true) == 0, "Static mode always returns 0 FPS on battery")
+    check(MenuBarAnimationMode.eco.targetFPS(isOnBattery: false, isLowPowerMode: false) == 15, "Eco mode runs at 15 FPS on AC")
+    check(MenuBarAnimationMode.eco.targetFPS(isOnBattery: true, isLowPowerMode: false) == 0, "Eco mode pauses to 0 FPS on battery")
+    check(MenuBarAnimationMode.eco.targetFPS(isOnBattery: false, isLowPowerMode: true) == 0, "Eco mode pauses to 0 FPS in Low Power Mode")
+    check(MenuBarAnimationMode.smooth.targetFPS(isOnBattery: false, isLowPowerMode: false) == 30, "Smooth mode runs at 30 FPS on AC")
+    check(MenuBarAnimationMode.smooth.targetFPS(isOnBattery: true, isLowPowerMode: false) == 15, "Smooth mode drops to 15 FPS on battery")
+    check(MenuBarAnimationMode.smooth.targetFPS(isOnBattery: false, isLowPowerMode: true) == 0, "Smooth mode pauses to 0 FPS in Low Power Mode")
+}
+
 // MARK: - Summary
 
 print("────────────────────────────────────────────────────────────")

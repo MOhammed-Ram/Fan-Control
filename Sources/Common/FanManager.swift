@@ -23,6 +23,7 @@ public final class FanManager: ObservableObject {
     @Published public var curveTempSource: CurveTempSource = .cpuAverage
     @Published public var menuBarTempSource: MenuBarTempSource = .cpuAverage
     @Published public var menuBarLayoutStyle: MenuBarLayoutStyle = .stackedDual
+    @Published public var menuBarAnimationMode: MenuBarAnimationMode = .eco
     @Published public var temperatureUnit: TemperatureUnit = .celsius
     @Published public var rampUpRate: Double = 120.0 // Max RPM acceleration per second
     @Published public var rampDownRate: Double = 60.0 // Max RPM deceleration per second
@@ -53,16 +54,29 @@ public final class FanManager: ObservableObject {
     private var smoothedCpuPeak: Double? = nil
     private var smoothedGpu: Double? = nil
     private var lastDisplayIntTemp: Int? = nil
-    private var overheatTriggerTicks: Int = 0
-    private var overheatClearTicks: Int = 0
+    private var overheatElapsedSeconds: Double = 0.0
+    private var overheatClearSeconds: Double = 0.0
+    private var lastPollTimestamp: Date? = nil
+    private var lastBatteryTemp: Double = 32.0
+    private var lastStorageTemp: Double = 36.0
+    private var lastGpuTemp: Double = 42.0
+    private var cachedTempHistory: [Double] = []
+    private var cachedFanHistory: [Double] = []
+    private var currentPollInterval: TimeInterval = 0.0
+    private var isMainWindowVisible: Bool = false
+    private var isPopoverVisible: Bool = false
+
+    public var isAnyUIVisible: Bool {
+        return isMainWindowVisible || isPopoverVisible
+    }
 
     @Published public var isDirectRoot: Bool = false
     @Published public var isHelperConnected: Bool = false
     @Published public var isOverheating: Bool = false
     @Published public var isSystemSleeping: Bool = false
     @Published public var statusMessage: String = "Ready"
+    @Published public private(set) var isSuspendedForSleepOrLid: Bool = false
     private var isDisplaySleeping: Bool = false
-    private var isSuspendedForSleepOrLid: Bool = false
 
     private static func hasAwakeExternalDisplay() -> Bool {
         var displayCount: UInt32 = 0
@@ -184,7 +198,7 @@ public final class FanManager: ObservableObject {
         isSMCInitialized = true
         checkControlPermissions()
         pollPowerSource()
-        pollHardware()
+        pollHardware(forceAllSensors: true)
     }
 
     private var lastOverheatNotificationTime: Date? = nil
@@ -255,11 +269,13 @@ public final class FanManager: ObservableObject {
     }
 
     public func checkControlPermissions() {
-        self.isDirectRoot = smc_is_root()
-        if !self.isDirectRoot {
-            self.isHelperConnected = helperClient.isConnected
-        } else {
-            self.isHelperConnected = true
+        let root = smc_is_root()
+        if self.isDirectRoot != root {
+            self.isDirectRoot = root
+        }
+        let connected = root ? true : helperClient.isConnected
+        if self.isHelperConnected != connected {
+            self.isHelperConnected = connected
         }
     }
 
@@ -275,22 +291,23 @@ public final class FanManager: ObservableObject {
             writeAuto()
             didRestoreAutoHardware = true
         }
-        statusMessage = "System Sleeping (macOS Auto)"
+        if statusMessage != "System Sleeping (macOS Auto)" {
+            statusMessage = "System Sleeping (macOS Auto)"
+        }
+        updatePollingCadence()
     }
 
     private func resumeFromSleepIfAwake() {
-        if timer == nil {
-            startPolling()
-        }
         if shouldSuspendForSleepOrClamshell {
             suspendFanControlForSleepOrLid()
             return
         }
         isSuspendedForSleepOrLid = false
         didRestoreAutoHardware = false
+        updatePollingCadence()
         checkControlPermissions()
         pollPowerSource()
-        pollHardware()
+        pollHardware(forceAllSensors: true)
         applyFanControl()
     }
 
@@ -336,19 +353,92 @@ public final class FanManager: ObservableObject {
         }
     }
 
-    // MARK: - Polling Loop
+    // MARK: - UI Visibility & Adaptive Polling Loop
+    public func setMainWindowVisible(_ visible: Bool) {
+        guard isMainWindowVisible != visible else { return }
+        isMainWindowVisible = visible
+        if visible {
+            tempHistory = cachedTempHistory
+            fanHistory = cachedFanHistory
+            updatePollingCadence()
+            pollHardware(forceAllSensors: true)
+            refreshStatusMessageForVisibleUI()
+        } else {
+            updatePollingCadence()
+        }
+    }
+
+    private func refreshStatusMessageForVisibleUI() {
+        guard activeMode == .curve, !isOverheating, !isSuspendedForSleepOrLid else { return }
+        let drivingTemp = curveDrivingTemp
+        let primaryPercent = CurveEngine.evaluateOnCurve(temp: drivingTemp, points: activePoints)
+        let firstCommanded = commandedRPMs[0] ?? (fans.first?.currentRPM ?? 0)
+        let newStatus: String
+        if hasHardwareControl {
+            if !linkFans && fans.count >= 2, let secondCommanded = commandedRPMs[1] {
+                newStatus = String(format: "Split Curve: %@ • L: %.0f / R: %.0f RPM", formatTemp(drivingTemp, decimals: 1), firstCommanded, secondCommanded)
+            } else {
+                newStatus = String(format: "Curve Active: %@ (%.0f%%) • Target: %.0f RPM", formatTemp(drivingTemp, decimals: 1), primaryPercent, firstCommanded)
+            }
+        } else {
+            newStatus = "Curve Simulation (Install Helper for Control)"
+        }
+        if statusMessage != newStatus {
+            statusMessage = newStatus
+        }
+    }
+
+    public func setPopoverVisible(_ visible: Bool) {
+        guard isPopoverVisible != visible else { return }
+        isPopoverVisible = visible
+        updatePollingCadence()
+        if visible {
+            pollHardware(forceAllSensors: true)
+        }
+    }
+
+    private var desiredPollInterval: TimeInterval {
+        if isSuspendedForSleepOrLid || isSystemSleeping {
+            return 5.0
+        }
+        if isAnyUIVisible {
+            return 1.0
+        }
+        if activeMode != .auto {
+            // Active control in background: 1.5s keeps smooth thermal tracking well within 6s helper watchdog
+            return 1.5
+        }
+        // Background monitor-only (macOS Auto): low-power 2.5s cadence with coalescing tolerance
+        return 2.5
+    }
+
     public func startPolling() {
+        currentPollInterval = 0.0
+        updatePollingCadence()
+    }
+
+    public func updatePollingCadence() {
+        let interval = desiredPollInterval
+        if timer != nil && abs(currentPollInterval - interval) < 0.01 {
+            return
+        }
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        currentPollInterval = interval
+        let newTimer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.tick()
             }
         }
+        // Allow macOS timer coalescing to reduce CPU wakeups and improve battery life
+        newTimer.tolerance = min(1.0, interval * 0.2)
+        RunLoop.main.add(newTimer, forMode: .common)
+        self.timer = newTimer
     }
 
     public func stopPolling() {
         timer?.invalidate()
         timer = nil
+        currentPollInterval = 0.0
     }
 
     private func tick() {
@@ -364,19 +454,24 @@ public final class FanManager: ObservableObject {
             curveEngine.resetSmoothing()
             gpuCurveEngine.resetSmoothing()
             lastTickTime = nil
+            updatePollingCadence()
             checkControlPermissions()
             pollPowerSource()
         }
         tickCounter += 1
-        // Verify helper connectivity & power source every 4 ticks (2.0s) instead of every 0.5s
-        // (Active fan writes also update isHelperConnected directly)
-        if tickCounter % 4 == 0 {
-            if !isDirectRoot && (activeMode == .auto || !isHelperConnected) {
-                self.isHelperConnected = helperClient.isConnected
-            }
+        // Verify power source every ~5s and helper connectivity every ~15s when idle in .auto
+        let powerEvery = max(1, Int((5.0 / max(0.5, currentPollInterval)).rounded()))
+        let helperEvery = max(1, Int((15.0 / max(0.5, currentPollInterval)).rounded()))
+        if tickCounter % powerEvery == 0 {
             pollPowerSource()
         }
-        pollHardware()
+        if !isDirectRoot && (activeMode == .auto || !isHelperConnected) && tickCounter % helperEvery == 0 {
+            let connected = helperClient.isConnected
+            if self.isHelperConnected != connected {
+                self.isHelperConnected = connected
+            }
+        }
+        pollHardware(forceAllSensors: false)
         applyFanControl()
     }
 
@@ -392,7 +487,9 @@ public final class FanManager: ObservableObject {
     private func pollPowerSource() {
         let onBatt = Self.checkIsOnBattery()
         let previousState = lastKnownBatteryState
-        self.isOnBattery = onBatt
+        if self.isOnBattery != onBatt {
+            self.isOnBattery = onBatt
+        }
         if autoSwitchPowerProfile {
             if previousState != onBatt {
                 lastKnownBatteryState = onBatt
@@ -410,16 +507,34 @@ public final class FanManager: ObservableObject {
     }
 
     // MARK: - Hardware Reading
-    public func pollHardware() {
+    public func pollHardware(forceAllSensors: Bool = false) {
+        let now = Date()
+        let pollDt: Double
+        if let prevPoll = lastPollTimestamp {
+            pollDt = min(5.0, max(0.2, now.timeIntervalSince(prevPoll)))
+        } else {
+            pollDt = max(0.5, currentPollInterval)
+        }
+        lastPollTimestamp = now
+
         let fanCount = Int(smc_get_fan_count())
         var currentFans: [FanData] = []
+        currentFans.reserveCapacity(fanCount)
 
         for i in 0..<fanCount {
             let rawActual = Double(smc_get_fan_rpm(Int32(i)))
             let minRpm = Double(smc_get_fan_min_rpm(Int32(i)))
             let maxRpm = Double(smc_get_fan_max_rpm(Int32(i)))
-            let target = Double(smc_get_fan_target_rpm(Int32(i)))
-            let mode = Int(smc_get_fan_mode(Int32(i)))
+            // Only query target/mode SMC keys when UI is visible or on initial poll
+            let target: Double
+            let mode: Int
+            if isAnyUIVisible || forceAllSensors || fans.count != fanCount {
+                target = Double(smc_get_fan_target_rpm(Int32(i)))
+                mode = Int(smc_get_fan_mode(Int32(i)))
+            } else {
+                target = fans[i].targetRPM
+                mode = fans[i].modeRaw
+            }
 
             // Responsive physical tachometer smoothing (alpha = 0.5)
             let smoothed: Double
@@ -454,7 +569,18 @@ public final class FanManager: ObservableObject {
         }
 
         if !currentFans.isEmpty {
-            self.fans = currentFans
+            let fansChanged: Bool
+            if isAnyUIVisible || self.fans.count != currentFans.count {
+                fansChanged = (self.fans != currentFans)
+            } else {
+                // In background, only publish fan changes when rounded display RPM or mode actually changed
+                fansChanged = zip(self.fans, currentFans).contains {
+                    $0.displayRPM != $1.displayRPM || $0.modeRaw != $1.modeRaw
+                }
+            }
+            if fansChanged {
+                self.fans = currentFans
+            }
         }
 
         var coreAvg: Float = 0
@@ -462,9 +588,28 @@ public final class FanManager: ObservableObject {
         smc_get_cpu_core_temps(&coreAvg, &corePeak)
         let rawAvg = Double(coreAvg)
         let rawPeak = Double(corePeak)
-        let rawGpu = Double(smc_get_gpu_temp())
-        let battery = Double(sensors_get_battery_temp())
-        let storage = Double(sensors_get_storage_temp())
+
+        // Read GPU die every tick when needed for UI/curve/menu bar, otherwise every 3rd tick
+        let needsGpuNow = forceAllSensors || isAnyUIVisible ||
+            menuBarTempSource == .gpuDie ||
+            (activeMode == .curve && (curveTempSource == .gpuDie || curveTempSource == .cpuAndGpuMax || !linkFans)) ||
+            (tickCounter % 3 == 0)
+        let rawGpu: Double
+        if needsGpuNow {
+            rawGpu = Double(smc_get_gpu_temp())
+            lastGpuTemp = rawGpu
+        } else {
+            rawGpu = lastGpuTemp
+        }
+
+        // Battery and NAND SSD change slowly; poll every 4 ticks (~8-10s) or when main window is open
+        let needsSlowSensors = forceAllSensors || (isMainWindowVisible && tickCounter % 2 == 0) || (tickCounter % 4 == 0)
+        if needsSlowSensors {
+            lastBatteryTemp = Double(sensors_get_battery_temp())
+            lastStorageTemp = Double(sensors_get_storage_temp())
+        }
+        let battery = lastBatteryTemp
+        let storage = lastStorageTemp
         let thermalState = ProcessInfo.processInfo.thermalState
 
         // Apply Exponential Moving Average filter on SoC temperatures
@@ -493,7 +638,7 @@ public final class FanManager: ObservableObject {
         }
         smoothedGpu = smoothGpu
 
-        self.thermals = ThermalData(
+        let nextThermals = ThermalData(
             cpuAvg: smoothAvg,
             cpuPeak: smoothPeak,
             gpu: smoothGpu,
@@ -504,35 +649,42 @@ public final class FanManager: ObservableObject {
             storage: storage,
             thermalPressure: thermalState
         )
+        if self.thermals != nextThermals {
+            self.thermals = nextThermals
+        }
 
-        tempHistory.append(smoothAvg)
-        if tempHistory.count > 30 { tempHistory.removeFirst() }
+        cachedTempHistory.append(smoothAvg)
+        if cachedTempHistory.count > 30 { cachedTempHistory.removeFirst() }
 
         let avgRpm = currentFans.isEmpty ? 0.0 : currentFans.map(\.currentRPM).reduce(0, +) / Double(currentFans.count)
-        fanHistory.append(avgRpm)
-        if fanHistory.count > 30 { fanHistory.removeFirst() }
+        cachedFanHistory.append(avgRpm)
+        if cachedFanHistory.count > 30 { cachedFanHistory.removeFirst() }
 
-        // Thermal Overheat Safety Evaluation
-        // Requires sustained high bulk SoC temperature (prevents false alerts from brief single-core Turbo Boost spikes)
+        if isMainWindowVisible {
+            tempHistory = cachedTempHistory
+            fanHistory = cachedFanHistory
+        }
+
+        // Thermal Overheat Safety Evaluation (time-based so behavior is consistent across adaptive poll intervals)
         let isBulkHot = (smoothAvg >= 95.0 || smoothGpu >= 98.0) ||
             (rawPeak >= criticalThreshold && smoothPeak >= criticalThreshold && smoothAvg >= (criticalThreshold - 10.0))
 
         let isEmergencyCandidate: Bool
         if isBulkHot && thermalState != .nominal {
-            overheatTriggerTicks += 1
-            isEmergencyCandidate = (overheatTriggerTicks >= 8) // Sustained for >= 4.0s (8 ticks at 0.5s)
+            overheatElapsedSeconds += pollDt
+            isEmergencyCandidate = (overheatElapsedSeconds >= 4.0)
         } else if smoothAvg >= criticalThreshold {
-            overheatTriggerTicks += 1
-            isEmergencyCandidate = (overheatTriggerTicks >= 6) // Sustained bulk average >= criticalThreshold for 3.0s
+            overheatElapsedSeconds += pollDt
+            isEmergencyCandidate = (overheatElapsedSeconds >= 3.0)
         } else {
-            overheatTriggerTicks = max(0, overheatTriggerTicks - 2)
+            overheatElapsedSeconds = max(0.0, overheatElapsedSeconds - pollDt * 2.0)
             isEmergencyCandidate = false
         }
 
         if !isOverheating {
             if isEmergencyCandidate {
                 isOverheating = true
-                overheatClearTicks = 0
+                overheatClearSeconds = 0.0
                 if activeMode != .auto {
                     statusMessage = "⚠️ CRITICAL TEMP: Overheat Failsafe Engaged"
                     sendOverheatNotification(peakTemp: max(smoothAvg, smoothGpu))
@@ -542,18 +694,18 @@ public final class FanManager: ObservableObject {
             let safeAvg = smoothAvg < 86.0 && smoothGpu < 86.0
             let safePeak = smoothPeak < (criticalThreshold - 6.0)
             if (safeAvg && safePeak) || thermalState == .nominal {
-                overheatClearTicks += 1
-                if overheatClearTicks >= 3 { // Sustained cool for >= 1.5s
+                overheatClearSeconds += pollDt
+                if overheatClearSeconds >= 1.5 {
                     isOverheating = false
-                    overheatClearTicks = 0
-                    overheatTriggerTicks = 0
+                    overheatClearSeconds = 0.0
+                    overheatElapsedSeconds = 0.0
                     commandedRPMs.removeAll()
                     if activeMode != .auto {
                         statusMessage = "Thermal state normalized"
                     }
                 }
             } else {
-                overheatClearTicks = 0
+                overheatClearSeconds = 0.0
             }
         }
     }
@@ -572,8 +724,12 @@ public final class FanManager: ObservableObject {
         // Firmware has exclusive, unhindered control.
         if activeMode == .auto {
             let avg = fans.isEmpty ? 0.0 : fans.map(\.percentage).reduce(0, +) / Double(fans.count)
-            currentCommandedPercentage = avg
-            statusMessage = "macOS Firmware Controlling Fans"
+            if abs(currentCommandedPercentage - avg) >= 0.5 {
+                currentCommandedPercentage = avg
+            }
+            if statusMessage != "macOS Firmware Controlling Fans" {
+                statusMessage = "macOS Firmware Controlling Fans"
+            }
             commandedRPMs.removeAll()
             curveEngine.resetSmoothing()
             gpuCurveEngine.resetSmoothing()
@@ -623,8 +779,12 @@ public final class FanManager: ObservableObject {
             return // Handled above
 
         case .turbo:
-            currentCommandedPercentage = 100.0
-            statusMessage = "100% Full Blast Max Cooling"
+            if abs(currentCommandedPercentage - 100.0) >= 0.5 {
+                currentCommandedPercentage = 100.0
+            }
+            if statusMessage != "100% Full Blast Max Cooling" {
+                statusMessage = "100% Full Blast Max Cooling"
+            }
             if hasHardwareControl {
                 var batchRPMs: [Double] = []
                 for fan in fans {
@@ -638,11 +798,18 @@ public final class FanManager: ObservableObject {
             let pct = fans.first.map { f in
                 f.maxRPM > f.minRPM ? ((manualRPM - f.minRPM) / (f.maxRPM - f.minRPM)) * 100.0 : 50.0
             } ?? 50.0
-            currentCommandedPercentage = max(0.0, min(100.0, pct))
+            let clampedPct = max(0.0, min(100.0, pct))
+            if abs(currentCommandedPercentage - clampedPct) >= 0.5 {
+                currentCommandedPercentage = clampedPct
+            }
+            let newStatus: String
             if linkFans || fans.count < 2 {
-                statusMessage = "Manual Target: \(Int(manualRPM)) RPM"
+                newStatus = "Manual Target: \(Int(manualRPM)) RPM"
             } else {
-                statusMessage = "Manual L: \(Int(manualRPM)) • R: \(Int(manualRPMRight)) RPM"
+                newStatus = "Manual L: \(Int(manualRPM)) • R: \(Int(manualRPMRight)) RPM"
+            }
+            if statusMessage != newStatus {
+                statusMessage = newStatus
             }
             if hasHardwareControl {
                 var batchRPMs: [Double] = []
@@ -703,17 +870,26 @@ public final class FanManager: ObservableObject {
                 writeAllFanSpeeds(rpms: batchRPMs)
             }
 
-            currentCommandedPercentage = max(0.0, min(100.0, primaryTargetPercent))
+            let clampedPrimary = max(0.0, min(100.0, primaryTargetPercent))
+            if abs(currentCommandedPercentage - clampedPrimary) >= 0.5 {
+                currentCommandedPercentage = clampedPrimary
+            }
 
-            let firstCommanded = primaryCurveTargetRPM > 0 ? primaryCurveTargetRPM : (commandedRPMs[0] ?? (fans.first?.currentRPM ?? 0))
-            if hasHardwareControl {
-                if !linkFans && fans.count >= 2, let secondCommanded = commandedRPMs[1] {
-                    statusMessage = String(format: "Split Curve: %@ • L: %.0f / R: %.0f RPM", formatTemp(drivingTemp, decimals: 1), firstCommanded, secondCommanded)
+            if isAnyUIVisible {
+                let firstCommanded = primaryCurveTargetRPM > 0 ? primaryCurveTargetRPM : (commandedRPMs[0] ?? (fans.first?.currentRPM ?? 0))
+                let newStatus: String
+                if hasHardwareControl {
+                    if !linkFans && fans.count >= 2, let secondCommanded = commandedRPMs[1] {
+                        newStatus = String(format: "Split Curve: %@ • L: %.0f / R: %.0f RPM", formatTemp(drivingTemp, decimals: 1), firstCommanded, secondCommanded)
+                    } else {
+                        newStatus = String(format: "Curve Active: %@ (%.0f%%) • Target: %.0f RPM", formatTemp(drivingTemp, decimals: 1), primaryTargetPercent, firstCommanded)
+                    }
                 } else {
-                    statusMessage = String(format: "Curve Active: %@ (%.0f%%) • Target: %.0f RPM", formatTemp(drivingTemp, decimals: 1), primaryTargetPercent, firstCommanded)
+                    newStatus = "Curve Simulation (Install Helper for Control)"
                 }
-            } else {
-                statusMessage = "Curve Simulation (Install Helper for Control)"
+                if statusMessage != newStatus {
+                    statusMessage = newStatus
+                }
             }
         }
     }
@@ -726,7 +902,9 @@ public final class FanManager: ObservableObject {
             }
         } else if isHelperConnected {
             let ok = helperClient.setAllFans(rpms: rpms)
-            self.isHelperConnected = ok
+            if self.isHelperConnected != ok {
+                self.isHelperConnected = ok
+            }
         }
     }
 
@@ -787,6 +965,7 @@ public final class FanManager: ObservableObject {
             }
         }
         self.activeMode = mode
+        updatePollingCadence()
         saveSettings()
         applyFanControl()
     }
@@ -919,6 +1098,7 @@ public final class FanManager: ObservableObject {
         UserDefaults.standard.set(curveTempSource.rawValue, forKey: "CurveTempSource")
         UserDefaults.standard.set(menuBarTempSource.rawValue, forKey: "MenuBarTempSource")
         UserDefaults.standard.set(menuBarLayoutStyle.rawValue, forKey: "MenuBarLayoutStyle")
+        UserDefaults.standard.set(menuBarAnimationMode.rawValue, forKey: "MenuBarAnimationMode")
         UserDefaults.standard.set(temperatureUnit.rawValue, forKey: "TemperatureUnit")
         UserDefaults.standard.set(rampUpRate, forKey: "RampUpRate")
         UserDefaults.standard.set(rampDownRate, forKey: "RampDownRate")
@@ -964,6 +1144,13 @@ public final class FanManager: ObservableObject {
         if let layoutStr = UserDefaults.standard.string(forKey: "MenuBarLayoutStyle"),
            let layout = MenuBarLayoutStyle(rawValue: layoutStr) {
             self.menuBarLayoutStyle = layout
+        }
+
+        if let animStr = UserDefaults.standard.string(forKey: "MenuBarAnimationMode"),
+           let animMode = MenuBarAnimationMode(rawValue: animStr) {
+            self.menuBarAnimationMode = animMode
+        } else {
+            self.menuBarAnimationMode = .eco
         }
 
         if let unitStr = UserDefaults.standard.string(forKey: "TemperatureUnit"),

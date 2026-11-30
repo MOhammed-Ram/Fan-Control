@@ -219,6 +219,35 @@ public enum MenuBarLayoutStyle: String, CaseIterable, Identifiable, Codable {
     public var id: String { rawValue }
 }
 
+// MARK: - Menu Bar Fan Icon Animation Mode
+public enum MenuBarAnimationMode: String, CaseIterable, Identifiable, Codable {
+    case off = "Static Icon (Zero CPU / Best Battery)"
+    case eco = "Eco (15 FPS on AC, Static on Battery)"
+    case smooth = "Smooth (30 FPS on AC, 15 FPS on Battery)"
+
+    public var id: String { rawValue }
+
+    public var shortName: String {
+        switch self {
+        case .off: return "Static"
+        case .eco: return "Eco"
+        case .smooth: return "Smooth"
+        }
+    }
+
+    public func targetFPS(isOnBattery: Bool, isLowPowerMode: Bool) -> Int {
+        switch self {
+        case .off:
+            return 0
+        case .eco:
+            return (isOnBattery || isLowPowerMode) ? 0 : 15
+        case .smooth:
+            if isLowPowerMode { return 0 }
+            return isOnBattery ? 15 : 30
+        }
+    }
+}
+
 // MARK: - Thermal Data
 public struct ThermalData: Equatable {
     public var cpuAvg: Double

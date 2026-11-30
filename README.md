@@ -1,4 +1,4 @@
-# Mac Fan Speed Curve Controller (v1.7.0)
+# Mac Fan Speed Curve Controller (v1.8.0)
 
 A native macOS fan speed curve controller and thermal monitoring suite designed specifically for Apple Silicon (M1, M2, M3, M4, M5+) and Intel Macs.
 
@@ -10,7 +10,7 @@ Includes a **modern native SwiftUI GUI application with upper OS status bar (men
 
 The app adds a live status indicator and interactive control panel directly in the macOS upper menu bar:
 
-- **120Hz ProMotion Menu Bar Animation**: Hardware-calibrated rotating fan icon that smoothly adapts between 120Hz ProMotion and 60Hz displays (with automatic 60Hz throttling in Low Power Mode) and scales spin speed to real-time fan RPM.
+- **Ultra-Low-Power Adaptive Menu Bar Engine**: Pre-rasterized 2x Retina fan icon with configurable **Static** (0 wakeups/sec), **Eco** (15 FPS on AC, auto-pauses to Static on Battery, Low Power Mode, or 0 RPM), and **Smooth** (30 FPS) modes — zero background SwiftUI overhead when windows are closed.
 - **Live Status in Menu Bar**: Displays real-time CPU or GPU Die temperature and active fan RPM directly in the top menu bar with customizable layouts (stacked dual-fan, single-line, temperature-only, RPM-only, or icon-only).
 - **Interactive Menu Bar Popover**: Clicking the menu bar item opens an interactive quick-control panel:
   - **Live Thermals & Gauges**: Readout of CPU average/peak die temperature, GPU Die temperature, thermal pressure state (`Nominal`, `Fair`, `Serious`, `Critical`), and per-fan RPMs.
@@ -41,7 +41,7 @@ The app adds a live status indicator and interactive control panel directly in t
 - **Safety Watchdogs & Failsafes**:
   - **Emergency Overheat Cutoff**: If sustained SoC temperature exceeds the threshold (default `100°C`, configurable in Preferences), fans automatically ramp to 100% maximum cooling.
   - **Hysteresis Deadband**: Configurable buffer (`0.5°C`–`5.0°C`) prevents fan hunting/fluttering during rapid temperature changes.
-  - **4-Second Monotonic Helper Watchdog**: If the GUI app ever crashes, hangs, or disconnects for > 4 seconds while actively overriding fan speeds, the privileged helper uses a monotonic clock watchdog to automatically revert fans to macOS auto firmware control.
+  - **6-Second Monotonic Helper Watchdog (Zero Idle Wakeups)**: If the GUI app ever crashes, hangs, or disconnects for > 6 seconds while actively overriding fan speeds, the privileged helper uses a monotonic clock watchdog to automatically revert fans to macOS auto firmware control. When idle in `macOS Auto` mode, the helper sleeps with zero periodic wakeups.
   - **Automatic Clamshell & Sleep Fan Handoff**: Safely hands fan control back to macOS firmware when the system sleeps, displays sleep, or the lid closes without an awake external display, and seamlessly re-engages upon wake.
 
 ---

@@ -90,15 +90,18 @@ public struct CurveEditorView: View {
                 )
 
                 ZStack {
-                    // 1. Background grid
-                    Canvas { context, size in
-                        drawGrid(context: context, rect: plotRect)
-                    }
-
-                    // 2. Curve path (gradient fill & stroke)
-                    Canvas { context, size in
-                        drawCurve(context: context, rect: plotRect)
-                    }
+                    // 1 & 2. Background grid + Curve path (isolated Equatable view so telemetry polls skip spline recomputation)
+                    StaticCurvePlotView(
+                        points: manager.activePoints,
+                        activeMode: manager.activeMode,
+                        temperatureUnit: manager.temperatureUnit,
+                        minTemp: minTemp,
+                        maxTemp: maxTemp,
+                        minPercent: minPercent,
+                        maxPercent: maxPercent,
+                        plotRect: plotRect
+                    )
+                    .equatable()
 
                     // Top-right corner status watermark in plot canvas
                     HStack(spacing: 5) {
@@ -217,39 +220,6 @@ public struct CurveEditorView: View {
     }
 
     // MARK: - Canvas Drawing
-    private func drawGrid(context: GraphicsContext, rect: CGRect) {
-        let temps: [Double] = [30, 40, 50, 60, 70, 80, 90, 100]
-        for t in temps {
-            let x = rect.minX + CGFloat((t - minTemp) / (maxTemp - minTemp)) * rect.width
-            var path = Path()
-            path.move(to: CGPoint(x: x, y: rect.minY))
-            path.addLine(to: CGPoint(x: x, y: rect.maxY))
-            context.stroke(path, with: .color(Color.primary.opacity(0.06)), lineWidth: 1)
-
-            let displayTemp = Int(manager.temperatureUnit.fromCelsius(t).rounded())
-            let text = Text("\(displayTemp)°")
-                .font(.system(size: 10, weight: .regular))
-                .foregroundColor(.secondary)
-            context.draw(text, at: CGPoint(x: x, y: rect.maxY + 14), anchor: .center)
-        }
-
-        let percents: [Double] = [0, 25, 50, 75, 100]
-        for p in percents {
-            let y = rect.maxY - CGFloat((p - minPercent) / (maxPercent - minPercent)) * rect.height
-            var path = Path()
-            path.move(to: CGPoint(x: rect.minX, y: y))
-            path.addLine(to: CGPoint(x: rect.maxX, y: y))
-            context.stroke(path, with: .color(Color.primary.opacity(0.06)), lineWidth: 1)
-
-            let text = Text("\(Int(p))%")
-                .font(.system(size: 10, weight: .regular))
-                .foregroundColor(.secondary)
-            context.draw(text, at: CGPoint(x: rect.minX - 22, y: y), anchor: .center)
-        }
-
-        context.stroke(Path(rect), with: .color(Color.primary.opacity(0.12)), lineWidth: 1)
-    }
-
     @ViewBuilder
     private var modeStatusBadge: some View {
         switch manager.activeMode {
@@ -319,53 +289,6 @@ public struct CurveEditorView: View {
             .padding(.vertical, 3)
             .background(Capsule().fill(Color.red.opacity(0.12)))
         }
-    }
-
-    private func drawCurve(context: GraphicsContext, rect: CGRect) {
-        let samples = CurveEngine.sampleCurve(points: manager.activePoints, minTemp: minTemp, maxTemp: maxTemp, steps: 120)
-        guard samples.count > 1 else { return }
-
-        var curvePath = Path()
-        var fillPath = Path()
-
-        let firstPt = pointToCoord(temp: samples[0].temp, percent: samples[0].percent, rect: rect)
-        curvePath.move(to: firstPt)
-        fillPath.move(to: CGPoint(x: firstPt.x, y: rect.maxY))
-        fillPath.addLine(to: firstPt)
-
-        for i in 1..<samples.count {
-            let pt = pointToCoord(temp: samples[i].temp, percent: samples[i].percent, rect: rect)
-            curvePath.addLine(to: pt)
-            fillPath.addLine(to: pt)
-        }
-
-        let lastPt = pointToCoord(temp: samples.last!.temp, percent: samples.last!.percent, rect: rect)
-        fillPath.addLine(to: CGPoint(x: lastPt.x, y: rect.maxY))
-        fillPath.closeSubpath()
-
-        let isCurveInUse = (manager.activeMode == .curve)
-        let fillMultiplier: Double = isCurveInUse ? 1.0 : 0.40
-        let strokeAlpha: Double = isCurveInUse ? 1.0 : 0.55
-
-        let gradient = Gradient(colors: [
-            Color.cyan.opacity(0.25 * fillMultiplier),
-            Color.blue.opacity(0.20 * fillMultiplier),
-            Color.orange.opacity(0.25 * fillMultiplier),
-            Color.red.opacity(0.35 * fillMultiplier)
-        ])
-        context.fill(fillPath, with: .linearGradient(gradient, startPoint: CGPoint(x: rect.minX, y: rect.minY), endPoint: CGPoint(x: rect.maxX, y: rect.maxY)))
-
-        let strokeGradient = Gradient(colors: [
-            Color.cyan.opacity(strokeAlpha),
-            Color.blue.opacity(strokeAlpha),
-            Color.orange.opacity(strokeAlpha),
-            Color.red.opacity(strokeAlpha)
-        ])
-        context.stroke(
-            curvePath,
-            with: .linearGradient(strokeGradient, startPoint: CGPoint(x: rect.minX, y: rect.maxY), endPoint: CGPoint(x: rect.maxX, y: rect.minY)),
-            style: StrokeStyle(lineWidth: isCurveInUse ? 3.0 : 2.0, dash: isCurveInUse ? [] : [6, 4])
-        )
     }
 
     // MARK: - Coordinate Transformations
@@ -542,6 +465,113 @@ public struct CurveEditorView: View {
                 manager.statusMessage = "Import failed: \(error.localizedDescription)"
             }
         }
+    }
+}
+
+// MARK: - Static Curve Plot Canvas (Equatable — skips redraw on live telemetry updates)
+private struct StaticCurvePlotView: View, Equatable {
+    let points: [CurvePoint]
+    let activeMode: FanMode
+    let temperatureUnit: TemperatureUnit
+    let minTemp: Double
+    let maxTemp: Double
+    let minPercent: Double
+    let maxPercent: Double
+    let plotRect: CGRect
+
+    var body: some View {
+        Canvas { context, _ in
+            drawGrid(context: context, rect: plotRect)
+            drawCurve(context: context, rect: plotRect)
+        }
+    }
+
+    private func pointToCoord(temp: Double, percent: Double, rect: CGRect) -> CGPoint {
+        let clTemp = max(minTemp, min(maxTemp, temp))
+        let clPercent = max(minPercent, min(maxPercent, percent))
+        let x = rect.minX + CGFloat((clTemp - minTemp) / (maxTemp - minTemp)) * rect.width
+        let y = rect.maxY - CGFloat((clPercent - minPercent) / (maxPercent - minPercent)) * rect.height
+        return CGPoint(x: x, y: y)
+    }
+
+    private func drawGrid(context: GraphicsContext, rect: CGRect) {
+        let temps: [Double] = [30, 40, 50, 60, 70, 80, 90, 100]
+        for t in temps {
+            let x = rect.minX + CGFloat((t - minTemp) / (maxTemp - minTemp)) * rect.width
+            var path = Path()
+            path.move(to: CGPoint(x: x, y: rect.minY))
+            path.addLine(to: CGPoint(x: x, y: rect.maxY))
+            context.stroke(path, with: .color(Color.primary.opacity(0.06)), lineWidth: 1)
+
+            let displayTemp = Int(temperatureUnit.fromCelsius(t).rounded())
+            let text = Text("\(displayTemp)°")
+                .font(.system(size: 10, weight: .regular))
+                .foregroundColor(.secondary)
+            context.draw(text, at: CGPoint(x: x, y: rect.maxY + 14), anchor: .center)
+        }
+
+        let percents: [Double] = [0, 25, 50, 75, 100]
+        for p in percents {
+            let y = rect.maxY - CGFloat((p - minPercent) / (maxPercent - minPercent)) * rect.height
+            var path = Path()
+            path.move(to: CGPoint(x: rect.minX, y: y))
+            path.addLine(to: CGPoint(x: rect.maxX, y: y))
+            context.stroke(path, with: .color(Color.primary.opacity(0.06)), lineWidth: 1)
+
+            let text = Text("\(Int(p))%")
+                .font(.system(size: 10, weight: .regular))
+                .foregroundColor(.secondary)
+            context.draw(text, at: CGPoint(x: rect.minX - 22, y: y), anchor: .center)
+        }
+
+        context.stroke(Path(rect), with: .color(Color.primary.opacity(0.12)), lineWidth: 1)
+    }
+
+    private func drawCurve(context: GraphicsContext, rect: CGRect) {
+        let samples = CurveEngine.sampleCurve(points: points, minTemp: minTemp, maxTemp: maxTemp, steps: 100)
+        guard samples.count > 1 else { return }
+
+        var curvePath = Path()
+        var fillPath = Path()
+
+        let firstPt = pointToCoord(temp: samples[0].temp, percent: samples[0].percent, rect: rect)
+        curvePath.move(to: firstPt)
+        fillPath.move(to: CGPoint(x: firstPt.x, y: rect.maxY))
+        fillPath.addLine(to: firstPt)
+
+        for i in 1..<samples.count {
+            let pt = pointToCoord(temp: samples[i].temp, percent: samples[i].percent, rect: rect)
+            curvePath.addLine(to: pt)
+            fillPath.addLine(to: pt)
+        }
+
+        let lastPt = pointToCoord(temp: samples.last!.temp, percent: samples.last!.percent, rect: rect)
+        fillPath.addLine(to: CGPoint(x: lastPt.x, y: rect.maxY))
+        fillPath.closeSubpath()
+
+        let isCurveInUse = (activeMode == .curve)
+        let fillMultiplier: Double = isCurveInUse ? 1.0 : 0.40
+        let strokeAlpha: Double = isCurveInUse ? 1.0 : 0.55
+
+        let gradient = Gradient(colors: [
+            Color.cyan.opacity(0.25 * fillMultiplier),
+            Color.blue.opacity(0.20 * fillMultiplier),
+            Color.orange.opacity(0.25 * fillMultiplier),
+            Color.red.opacity(0.35 * fillMultiplier)
+        ])
+        context.fill(fillPath, with: .linearGradient(gradient, startPoint: CGPoint(x: rect.minX, y: rect.minY), endPoint: CGPoint(x: rect.maxX, y: rect.maxY)))
+
+        let strokeGradient = Gradient(colors: [
+            Color.cyan.opacity(strokeAlpha),
+            Color.blue.opacity(strokeAlpha),
+            Color.orange.opacity(strokeAlpha),
+            Color.red.opacity(strokeAlpha)
+        ])
+        context.stroke(
+            curvePath,
+            with: .linearGradient(strokeGradient, startPoint: CGPoint(x: rect.minX, y: rect.maxY), endPoint: CGPoint(x: rect.maxX, y: rect.minY)),
+            style: StrokeStyle(lineWidth: isCurveInUse ? 3.0 : 2.0, dash: isCurveInUse ? [] : [6, 4])
+        )
     }
 }
 

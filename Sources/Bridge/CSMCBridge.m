@@ -31,6 +31,7 @@ extern CFTypeRef IOHIDServiceClientCopyEvent(IOHIDServiceClientRef service, int6
 extern double IOHIDEventGetFloatValue(CFTypeRef event, uint32_t field);
 
 static io_connect_t gSMCConn = 0;
+static io_service_t gRootDomain = 0;
 static pthread_mutex_t gSMCLock = PTHREAD_MUTEX_INITIALIZER;
 static IOHIDEventSystemClientRef gHIDClient = NULL;
 static CFArrayRef gHIDServices = NULL;
@@ -58,12 +59,24 @@ static uint64_t s_last_gpu_reading_time = 0;
 static float s_last_valid_fan_rpm[MAX_SMC_FANS] = {0};
 static int s_fan_zero_streak[MAX_SMC_FANS] = {0};
 
+// Cached static hardware specs & fan key metadata (avoids redundant SMC READ_KEYINFO calls)
+static int sCachedFanCount = -1;
+static float sCachedFanMinRPM[MAX_SMC_FANS] = {0};
+static float sCachedFanMaxRPM[MAX_SMC_FANS] = {0};
+
 typedef struct {
     uint32_t keyInt;
     char keyStr[5];
     uint32_t dataSize;
     uint32_t dataType;
 } SMCKeyMeta;
+
+static SMCKeyMeta sFanAcMeta[MAX_SMC_FANS];
+static bool sFanAcMetaValid[MAX_SMC_FANS] = {false};
+static SMCKeyMeta sFanTgMeta[MAX_SMC_FANS];
+static bool sFanTgMetaValid[MAX_SMC_FANS] = {false};
+static SMCKeyMeta sFanMdMeta[MAX_SMC_FANS];
+static bool sFanMdMetaValid[MAX_SMC_FANS] = {false};
 
 static SMCKeyMeta sValidCoreKeys[32];
 static int sValidCoreCount = 0;
@@ -139,11 +152,75 @@ void smc_close(void) {
         IOServiceClose(gSMCConn);
         gSMCConn = 0;
     }
+    if (gRootDomain) {
+        IOObjectRelease(gRootDomain);
+        gRootDomain = 0;
+    }
     sCoreKeysDiscovered = false;
     sValidCoreCount = 0;
     sGpuKeysDiscovered = false;
     sValidGpuCount = 0;
+    sCachedFanCount = -1;
+    memset(sCachedFanMinRPM, 0, sizeof(sCachedFanMinRPM));
+    memset(sCachedFanMaxRPM, 0, sizeof(sCachedFanMaxRPM));
+    memset(sFanAcMetaValid, 0, sizeof(sFanAcMetaValid));
+    memset(sFanTgMetaValid, 0, sizeof(sFanTgMetaValid));
+    memset(sFanMdMetaValid, 0, sizeof(sFanMdMetaValid));
     pthread_mutex_unlock(&gSMCLock);
+}
+
+static kern_return_t smcReadKeyCached_unlocked(const char *keyStr, SMCKeyMeta *cacheMeta, bool *cacheValid, uint8_t *outBytes, uint32_t *outSize, char *outType) {
+    if (!gSMCConn) return KERN_FAILURE;
+
+    uint32_t keyInt = fourCharCode(keyStr);
+    uint32_t size = 0;
+    uint32_t type = 0;
+
+    if (cacheValid && *cacheValid && cacheMeta && cacheMeta->dataSize > 0) {
+        keyInt = cacheMeta->keyInt;
+        size = cacheMeta->dataSize;
+        type = cacheMeta->dataType;
+    } else {
+        uint8_t input[STRUCT_SIZE] = {0};
+        uint8_t output[STRUCT_SIZE] = {0};
+        setU32(input, OFF_KEY, keyInt);
+        input[OFF_DATA8] = SMC_CMD_READ_KEYINFO;
+
+        kern_return_t kr = smcCall_unlocked(input, output);
+        if (kr != KERN_SUCCESS) return kr;
+
+        size = getU32(output, OFF_DATASIZE);
+        type = getU32(output, OFF_DATATYPE);
+        if (size == 0) return KERN_FAILURE;
+
+        if (cacheMeta && cacheValid) {
+            cacheMeta->keyInt = keyInt;
+            strncpy(cacheMeta->keyStr, keyStr, 4);
+            cacheMeta->keyStr[4] = '\0';
+            cacheMeta->dataSize = size;
+            cacheMeta->dataType = type;
+            *cacheValid = true;
+        }
+    }
+
+    if (outSize) *outSize = size;
+    if (outType) codeToString(type, outType);
+
+    uint8_t input[STRUCT_SIZE] = {0};
+    uint8_t output[STRUCT_SIZE] = {0};
+    setU32(input, OFF_KEY, keyInt);
+    setU32(input, OFF_DATASIZE, size);
+    setU32(input, OFF_DATATYPE, type);
+    input[OFF_DATA8] = SMC_CMD_READ_BYTES;
+
+    kern_return_t kr = smcCall_unlocked(input, output);
+    if (kr != KERN_SUCCESS) return kr;
+    if (output[OFF_RESULT] != 0) return KERN_FAILURE;
+
+    if (outBytes) {
+        memcpy(outBytes, output + OFF_BYTES, size > 32 ? 32 : size);
+    }
+    return KERN_SUCCESS;
 }
 
 static kern_return_t smcReadKey_unlocked(const char *keyStr, uint8_t *outBytes, uint32_t *outSize, char *outType) {
@@ -201,13 +278,29 @@ static kern_return_t smcWriteKey(const char *keyStr, const uint8_t *inBytes, uin
 }
 
 int smc_get_fan_count(void) {
+    pthread_mutex_lock(&gSMCLock);
+    if (sCachedFanCount >= 0) {
+        int cached = sCachedFanCount;
+        pthread_mutex_unlock(&gSMCLock);
+        return cached;
+    }
+    pthread_mutex_unlock(&gSMCLock);
+
     if (!gSMCConn && smc_open() != 0) return 0;
     pthread_mutex_lock(&gSMCLock);
+    if (sCachedFanCount >= 0) {
+        int cached = sCachedFanCount;
+        pthread_mutex_unlock(&gSMCLock);
+        return cached;
+    }
     uint8_t bytes[32];
     uint32_t size = 0;
     int count = 0;
     if (smcReadKey_unlocked("FNum", bytes, &size, NULL) == KERN_SUCCESS && size >= 1) {
         count = (int)bytes[0];
+        if (count >= 0 && count <= MAX_SMC_FANS) {
+            sCachedFanCount = count;
+        }
     }
     pthread_mutex_unlock(&gSMCLock);
     return count;
@@ -227,7 +320,7 @@ float smc_get_fan_rpm(int fan) {
     bool success = false;
 
     pthread_mutex_lock(&gSMCLock);
-    if (smcReadKey_unlocked(key, bytes, &size, type) == KERN_SUCCESS) {
+    if (smcReadKeyCached_unlocked(key, &sFanAcMeta[fan], &sFanAcMetaValid[fan], bytes, &size, type) == KERN_SUCCESS) {
         if (strcmp(type, "flt ") == 0 && size >= 4) {
             rpm = *(float *)bytes;
             success = true;
@@ -245,7 +338,7 @@ float smc_get_fan_rpm(int fan) {
         return rpm;
     } else {
         s_fan_zero_streak[fan]++;
-        // If tachometer reported 0 but previously was spinning, hold previous RPM for up to 3 polls (~1.5s)
+        // If tachometer reported 0 but previously was spinning, hold previous RPM for up to 3 polls
         if (s_last_valid_fan_rpm[fan] > 100.0f && s_fan_zero_streak[fan] < 3) {
             return s_last_valid_fan_rpm[fan];
         }
@@ -255,6 +348,14 @@ float smc_get_fan_rpm(int fan) {
 
 float smc_get_fan_min_rpm(int fan) {
     if (fan < 0 || fan >= MAX_SMC_FANS) return 0.0f;
+    pthread_mutex_lock(&gSMCLock);
+    if (sCachedFanMinRPM[fan] > 0.0f) {
+        float cached = sCachedFanMinRPM[fan];
+        pthread_mutex_unlock(&gSMCLock);
+        return cached;
+    }
+    pthread_mutex_unlock(&gSMCLock);
+
     if (!gSMCConn && smc_open() != 0) return 1200.0f;
     char key[5];
     snprintf(key, sizeof(key), "F%dMn", fan);
@@ -264,11 +365,16 @@ float smc_get_fan_min_rpm(int fan) {
     float rpm = 1200.0f;
 
     pthread_mutex_lock(&gSMCLock);
-    if (smcReadKey_unlocked(key, bytes, &size, type) == KERN_SUCCESS) {
+    if (sCachedFanMinRPM[fan] > 0.0f) {
+        rpm = sCachedFanMinRPM[fan];
+    } else if (smcReadKey_unlocked(key, bytes, &size, type) == KERN_SUCCESS) {
         if (strcmp(type, "flt ") == 0 && size >= 4) {
             rpm = *(float *)bytes;
         } else if (strcmp(type, "fpe2") == 0 && size >= 2) {
             rpm = (float)((bytes[0] << 6) | (bytes[1] >> 2));
+        }
+        if (rpm > 0.0f) {
+            sCachedFanMinRPM[fan] = rpm;
         }
     }
     pthread_mutex_unlock(&gSMCLock);
@@ -277,6 +383,14 @@ float smc_get_fan_min_rpm(int fan) {
 
 float smc_get_fan_max_rpm(int fan) {
     if (fan < 0 || fan >= MAX_SMC_FANS) return 0.0f;
+    pthread_mutex_lock(&gSMCLock);
+    if (sCachedFanMaxRPM[fan] > 0.0f) {
+        float cached = sCachedFanMaxRPM[fan];
+        pthread_mutex_unlock(&gSMCLock);
+        return cached;
+    }
+    pthread_mutex_unlock(&gSMCLock);
+
     if (!gSMCConn && smc_open() != 0) return 6500.0f;
     char key[5];
     snprintf(key, sizeof(key), "F%dMx", fan);
@@ -286,11 +400,16 @@ float smc_get_fan_max_rpm(int fan) {
     float rpm = 6500.0f;
 
     pthread_mutex_lock(&gSMCLock);
-    if (smcReadKey_unlocked(key, bytes, &size, type) == KERN_SUCCESS) {
+    if (sCachedFanMaxRPM[fan] > 0.0f) {
+        rpm = sCachedFanMaxRPM[fan];
+    } else if (smcReadKey_unlocked(key, bytes, &size, type) == KERN_SUCCESS) {
         if (strcmp(type, "flt ") == 0 && size >= 4) {
             rpm = *(float *)bytes;
         } else if (strcmp(type, "fpe2") == 0 && size >= 2) {
             rpm = (float)((bytes[0] << 6) | (bytes[1] >> 2));
+        }
+        if (rpm > 0.0f) {
+            sCachedFanMaxRPM[fan] = rpm;
         }
     }
     pthread_mutex_unlock(&gSMCLock);
@@ -308,7 +427,7 @@ float smc_get_fan_target_rpm(int fan) {
     float rpm = 0.0f;
 
     pthread_mutex_lock(&gSMCLock);
-    if (smcReadKey_unlocked(key, bytes, &size, type) == KERN_SUCCESS) {
+    if (smcReadKeyCached_unlocked(key, &sFanTgMeta[fan], &sFanTgMetaValid[fan], bytes, &size, type) == KERN_SUCCESS) {
         if (strcmp(type, "flt ") == 0 && size >= 4) {
             rpm = *(float *)bytes;
         } else if (strcmp(type, "fpe2") == 0 && size >= 2) {
@@ -329,7 +448,7 @@ int smc_get_fan_mode(int fan) {
     int mode = 0;
 
     pthread_mutex_lock(&gSMCLock);
-    if (smcReadKey_unlocked(key, bytes, &size, NULL) == KERN_SUCCESS && size >= 1) {
+    if (smcReadKeyCached_unlocked(key, &sFanMdMeta[fan], &sFanMdMetaValid[fan], bytes, &size, NULL) == KERN_SUCCESS && size >= 1) {
         mode = (int)bytes[0];
     }
     pthread_mutex_unlock(&gSMCLock);
@@ -840,18 +959,22 @@ float sensors_get_storage_temp(void) {
 }
 
 static bool read_root_domain_bool(CFStringRef key) {
-    io_service_t rootDomain = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"));
-    if (!rootDomain) return false;
-
-    bool result = false;
-    CFTypeRef prop = IORegistryEntryCreateCFProperty(rootDomain, key, kCFAllocatorDefault, 0);
-    if (prop) {
-        if (CFGetTypeID(prop) == CFBooleanGetTypeID()) {
-            result = CFBooleanGetValue((CFBooleanRef)prop);
-        }
-        CFRelease(prop);
+    pthread_mutex_lock(&gSMCLock);
+    if (!gRootDomain) {
+        gRootDomain = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"));
     }
-    IOObjectRelease(rootDomain);
+    io_service_t rootDomain = gRootDomain;
+    bool result = false;
+    if (rootDomain) {
+        CFTypeRef prop = IORegistryEntryCreateCFProperty(rootDomain, key, kCFAllocatorDefault, 0);
+        if (prop) {
+            if (CFGetTypeID(prop) == CFBooleanGetTypeID()) {
+                result = CFBooleanGetValue((CFBooleanRef)prop);
+            }
+            CFRelease(prop);
+        }
+    }
+    pthread_mutex_unlock(&gSMCLock);
     return result;
 }
 

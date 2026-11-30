@@ -30,21 +30,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
             CommandLine.arguments.contains("-background") ||
             fanManager.startMinimized
 
-        // Setup Window with Fixed Dimensions (Showing all elements without scrolling or clipping)
+        // Setup Window with Fixed Dimensions (Lazy-attach SwiftUI content only while visible so hidden window uses 0% CPU)
         let fixedSize = NSSize(width: 860, height: 860)
-        let contentView = ContentView(manager: fanManager, uiState: uiState)
-        let hostingController = NSHostingController(rootView: contentView)
-
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: fixedSize),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
-            defer: false
+            defer: true
         )
         window.center()
         window.title = "Mac Fan Speed Curve Controller"
         window.titleVisibility = .visible
-        window.contentViewController = hostingController
         window.minSize = fixedSize
         window.maxSize = fixedSize
         window.isReleasedWhenClosed = false
@@ -55,14 +51,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         // Setup Upper OS Status Bar Item with Interactive Controls
         menuBarController = MenuBarController(manager: fanManager)
         menuBarController?.onOpenWindow = { [weak self] in
-            guard let self = self, let win = self.window else { return }
-            if !self.fanManager.runAsMenuBarOnly {
-                NSApp.setActivationPolicy(.regular)
-            }
-            NSApp.activate(ignoringOtherApps: true)
-            win.setContentSize(fixedSize)
-            win.makeKeyAndOrderFront(nil)
-            win.orderFrontRegardless()
+            self?.presentMainWindow()
         }
         menuBarController?.onOpenSettings = { [weak self] in
             self?.showSettingsWindow()
@@ -79,25 +68,46 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         }
 
         if !isBackgroundLaunch {
-            window.makeKeyAndOrderFront(nil)
-            window.orderFrontRegardless()
-            NSApp.activate(ignoringOtherApps: true)
+            presentMainWindow()
         }
 
         setupMainMenu()
+    }
+
+    private func attachMainWindowContentIfNeeded() {
+        guard let win = window, win.contentViewController == nil else { return }
+        let contentView = ContentView(manager: fanManager, uiState: uiState)
+        win.contentViewController = NSHostingController(rootView: contentView)
+    }
+
+    private func detachMainWindowContent() {
+        if let monitor = uiState.keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            uiState.keyMonitor = nil
+        }
+        window?.contentViewController = nil
+        fanManager.setMainWindowVisible(false)
+    }
+
+    private func presentMainWindow() {
+        guard let win = window else { return }
+        let fixedSize = NSSize(width: 860, height: 860)
+        attachMainWindowContentIfNeeded()
+        fanManager.setMainWindowVisible(true)
+        if !fanManager.runAsMenuBarOnly {
+            NSApp.setActivationPolicy(.regular)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        win.setContentSize(fixedSize)
+        win.makeKeyAndOrderFront(nil)
+        win.orderFrontRegardless()
     }
 
     @objc func showSettingsWindow() {
         aboutWindow?.close()
         guard let win = window else { return }
         let wasVisible = win.isVisible
-        if !fanManager.runAsMenuBarOnly {
-            NSApp.setActivationPolicy(.regular)
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        win.setContentSize(NSSize(width: 860, height: 860))
-        win.makeKeyAndOrderFront(nil)
-        win.orderFrontRegardless()
+        presentMainWindow()
         uiState.showingAbout = false
         if wasVisible {
             uiState.showingSettings = true
@@ -134,6 +144,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
             win.contentViewController = hosting
             win.isReleasedWhenClosed = false
             win.isRestorable = false
+            win.delegate = self
             self.aboutWindow = win
         }
 
@@ -181,23 +192,54 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
     }
 
     func windowWillClose(_ notification: Notification) {
-        if fanManager.runAsMenuBarOnly {
+        let closedWin = notification.object as? NSWindow
+        if let closedWin = closedWin {
+            if closedWin === window {
+                uiState.showingSettings = false
+                uiState.showingAbout = false
+                detachMainWindowContent()
+            } else if closedWin === aboutWindow {
+                aboutWindow?.contentViewController = nil
+                aboutWindow = nil
+            }
+        }
+        let mainRemainsVisible = (closedWin !== window) && (window?.isVisible == true)
+        if fanManager.runAsMenuBarOnly && !mainRemainsVisible {
             NSApp.setActivationPolicy(.accessory)
         }
     }
 
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !fanManager.runAsMenuBarOnly {
-            NSApp.setActivationPolicy(.regular)
+    func applicationDidHide(_ notification: Notification) {
+        fanManager.setMainWindowVisible(false)
+    }
+
+    func applicationDidUnhide(_ notification: Notification) {
+        if window?.isVisible == true && window?.isMiniaturized != true {
+            attachMainWindowContentIfNeeded()
+            fanManager.setMainWindowVisible(true)
         }
-        NSApp.activate(ignoringOtherApps: true)
-        window?.setContentSize(NSSize(width: 860, height: 860))
-        window?.makeKeyAndOrderFront(nil)
-        window?.orderFrontRegardless()
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        if (notification.object as? NSWindow) === window {
+            fanManager.setMainWindowVisible(false)
+        }
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        if (notification.object as? NSWindow) === window {
+            attachMainWindowContentIfNeeded()
+            fanManager.setMainWindowVisible(true)
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        presentMainWindow()
         return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        menuBarController?.shutdown()
         fanManager.stopPolling()
         if smc_is_root() {
             smc_set_all_auto()

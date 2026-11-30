@@ -125,11 +125,14 @@ print("✅ Fan Control Privileged Helper running on \(activePath)")
 
 var lastCommandNs: UInt64 = DispatchTime.now().uptimeNanoseconds
 var isAutoMode: Bool = true
-let watchdogTimeoutNs: UInt64 = 4_000_000_000
+let watchdogTimeoutNs: UInt64 = 6_000_000_000
 
 while gShouldTerminate == 0 {
+    // Sleep indefinitely (0 wakeups/sec) when idle in macOS Auto mode;
+    // wake once per second when actively controlling fans to check lid/watchdog.
+    let pollTimeoutMs: Int32 = isAutoMode ? -1 : 1000
     var pfd = pollfd(fd: serverFd, events: Int16(POLLIN), revents: 0)
-    let pollRes = poll(&pfd, 1, 50)
+    let pollRes = poll(&pfd, 1, pollTimeoutMs)
     if pollRes < 0 {
         if errno == EINTR {
             continue
@@ -256,7 +259,7 @@ while gShouldTerminate == 0 {
         }
     }
 
-    // Immediately restore macOS auto mode if lid closed for sleep, or if monotonic watchdog > 4s
+    // Immediately restore macOS auto mode if lid closed for sleep, or if monotonic watchdog > 6s
     if !isAutoMode && smc_is_lid_closed() && smc_clamshell_causes_sleep() {
         print("⚠️ Lid closed for sleep: Restoring fans to macOS auto mode.")
         _ = smc_set_all_auto()

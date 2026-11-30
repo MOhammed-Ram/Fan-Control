@@ -6,24 +6,25 @@ import Combine
 public final class MenuBarController: NSObject {
     private var statusItem: NSStatusItem?
     private var popupPanel: NSPanel?
+    private var visualEffectView: NSVisualEffectView?
     private var hostingController: NSHostingController<MenuBarPopoverView>?
     private var outsideClickMonitor: Any?
     private var localClickMonitor: Any?
     private let manager: FanManager
     private var cancellables = Set<AnyCancellable>()
+    private var lastRenderedStatusKey: String = ""
 
-    // Pre-rendered 4-blade aerodynamic fan frames (120 frames over 90° blade period = 0.75° step / 480 effective frames per 360°)
+    // Pre-rasterized 2x Retina CGImage-backed 4-blade fan frames (24 frames over 90° blade symmetry = 3.75° step)
     private var fanFrames: [NSImage] = []
     private var currentDisplayedFrameIndex: Int = -1
 
-    // Hardware-calibrated ProMotion (120Hz / 60Hz) animation timer via DispatchSourceTimer
+    // Energy-efficient animation timer (created only while actively spinning; nil = 0 wakeups/sec)
     private var animationTimer: DispatchSourceTimer?
     private var currentTargetFPS: Int = 0
-    private var animationTickCount: UInt = 0
     private var lastTimestamp: CFTimeInterval = 0.0
     private var currentAngle: Double = 0.0
-    private var angularVelocity: Double = 120.0
-    private var targetAngularVelocity: Double = 120.0
+    private var angularVelocity: Double = 0.0
+    private var targetAngularVelocity: Double = 0.0
 
     public var onOpenWindow: (() -> Void)?
     public var onOpenSettings: (() -> Void)?
@@ -32,50 +33,66 @@ public final class MenuBarController: NSObject {
     public init(manager: FanManager) {
         self.manager = manager
         super.init()
-        fanFrames = MenuBarController.generateFanFrames(count: 120)
+        fanFrames = MenuBarController.generateFanFrames(count: 24)
         setupStatusItem()
         setupPanel()
         startUpdating()
     }
 
-    private static func generateFanFrames(count: Int = 120) -> [NSImage] {
-        let size = NSSize(width: 16, height: 16)
+    private static func generateFanFrames(count: Int = 24) -> [NSImage] {
+        let logicalSize = NSSize(width: 16, height: 16)
+        let scale = 2 // 32x32 px Retina bitmap (4 KB per frame)
+        let pixelW = Int(logicalSize.width) * scale
+        let pixelH = Int(logicalSize.height) * scale
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+
         var frames: [NSImage] = []
-        // Because the 4-blade fan has 90° rotational symmetry, sampling 120 frames over one 90° quarter-turn
-        // yields 0.75° angular resolution (480 effective frames per 360° revolution) for 120Hz ProMotion smoothness.
+        frames.reserveCapacity(count)
         let step = (0.5 * .pi) / CGFloat(count)
 
         for i in 0..<count {
             let angle = CGFloat(i) * step
-            let frame = NSImage(size: size, flipped: false) { rect in
-                guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            guard let ctx = CGContext(
+                data: nil,
+                width: pixelW,
+                height: pixelH,
+                bitsPerComponent: 8,
+                bytesPerRow: pixelW * 4,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+            ) else { continue }
+
+            ctx.setAllowsAntialiasing(true)
+            ctx.setShouldAntialias(true)
+            ctx.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+            ctx.translateBy(x: logicalSize.width / 2.0, y: logicalSize.height / 2.0)
+            ctx.rotate(by: -angle) // clockwise rotation
+
+            // Center hub
+            ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+            ctx.fillEllipse(in: CGRect(x: -2.0, y: -2.0, width: 4.0, height: 4.0))
+
+            // 4 rounded aerodynamic blades
+            for b in 0..<4 {
                 ctx.saveGState()
-                ctx.translateBy(x: rect.midX, y: rect.midY)
-                ctx.rotate(by: -angle) // clockwise rotation
-
-                // Center hub
-                ctx.setFillColor(NSColor.black.cgColor)
-                ctx.fillEllipse(in: CGRect(x: -2.0, y: -2.0, width: 4.0, height: 4.0))
-
-                // 4 rounded aerodynamic blades (exact match to Macs Fan Control style)
-                for b in 0..<4 {
-                    ctx.saveGState()
-                    ctx.rotate(by: CGFloat(b) * (.pi / 2.0))
-                    let path = CGMutablePath()
-                    path.move(to: CGPoint(x: -1.2, y: 1.5))
-                    path.addQuadCurve(to: CGPoint(x: -2.2, y: 5.8), control: CGPoint(x: -2.8, y: 3.5))
-                    path.addArc(center: CGPoint(x: 0, y: 5.8), radius: 2.2, startAngle: .pi, endAngle: 0, clockwise: true)
-                    path.addQuadCurve(to: CGPoint(x: 1.2, y: 1.5), control: CGPoint(x: 2.8, y: 3.5))
-                    path.closeSubpath()
-                    ctx.addPath(path)
-                    ctx.fillPath()
-                    ctx.restoreGState()
-                }
+                ctx.rotate(by: CGFloat(b) * (.pi / 2.0))
+                let path = CGMutablePath()
+                path.move(to: CGPoint(x: -1.2, y: 1.5))
+                path.addQuadCurve(to: CGPoint(x: -2.2, y: 5.8), control: CGPoint(x: -2.8, y: 3.5))
+                path.addArc(center: CGPoint(x: 0, y: 5.8), radius: 2.2, startAngle: .pi, endAngle: 0, clockwise: true)
+                path.addQuadCurve(to: CGPoint(x: 1.2, y: 1.5), control: CGPoint(x: 2.8, y: 3.5))
+                path.closeSubpath()
+                ctx.addPath(path)
+                ctx.fillPath()
                 ctx.restoreGState()
-                return true
             }
-            frame.isTemplate = true
-            frames.append(frame)
+
+            if let cgImage = ctx.makeImage() {
+                let frame = NSImage(cgImage: cgImage, size: logicalSize)
+                frame.isTemplate = true
+                frames.append(frame)
+            }
         }
         return frames
     }
@@ -88,12 +105,13 @@ public final class MenuBarController: NSObject {
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             button.imagePosition = .imageLeading
             if !fanFrames.isEmpty {
+                currentDisplayedFrameIndex = 0
                 button.image = fanFrames[0]
             }
         }
         updateStatusText()
         updateAnimationSpeed()
-        startAnimationTimer()
+        syncAnimationTimer()
     }
 
     private func setupPanel() {
@@ -112,14 +130,31 @@ public final class MenuBarController: NSObject {
 
         let visualEffect = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 340, height: 340))
         visualEffect.material = .popover
-        visualEffect.state = .active
+        visualEffect.state = .inactive
         visualEffect.blendingMode = .behindWindow
         visualEffect.wantsLayer = true
         visualEffect.layer?.cornerRadius = 14
         visualEffect.layer?.masksToBounds = true
         visualEffect.layer?.borderWidth = 1.0
         visualEffect.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.25).cgColor
+        panel.contentView = visualEffect
+        self.visualEffectView = visualEffect
 
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.closePopover()
+            }
+        }
+
+        self.popupPanel = panel
+    }
+
+    private func attachPopoverContentIfNeeded() {
+        guard hostingController == nil, let visualEffect = visualEffectView else { return }
         let popoverView = MenuBarPopoverView(
             manager: manager,
             onOpenMainWindow: { [weak self] in
@@ -138,37 +173,32 @@ public final class MenuBarController: NSObject {
                 NSApplication.shared.terminate(nil)
             }
         )
-
         let hosting = NSHostingController(rootView: popoverView)
         hosting.view.frame = visualEffect.bounds
         hosting.view.autoresizingMask = [.width, .height]
         visualEffect.addSubview(hosting.view)
-        panel.contentView = visualEffect
         self.hostingController = hosting
+    }
 
-        NotificationCenter.default.addObserver(
-            forName: NSWindow.didResignKeyNotification,
-            object: panel,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.closePopover()
-            }
-        }
-
-        self.popupPanel = panel
+    private func detachPopoverContent() {
+        hostingController?.view.removeFromSuperview()
+        hostingController = nil
     }
 
     private func startUpdating() {
-        // Synchronize directly with FanManager hardware polls in real-time
-        manager.$thermals
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
-                guard let self = self else { return }
-                self.updateAnimationSpeed()
-                self.updateStatusText()
-            }
-            .store(in: &cancellables)
+        // Synchronize with FanManager telemetry, fan RPM, and overheat changes
+        Publishers.Merge3(
+            manager.$thermals.map { _ in () },
+            manager.$fans.map { _ in () },
+            manager.$isOverheating.map { _ in () }
+        )
+        .receive(on: RunLoop.main)
+        .sink { [weak self] _ in
+            guard let self = self else { return }
+            self.updateAnimationSpeed()
+            self.updateStatusText()
+        }
+        .store(in: &cancellables)
 
         Publishers.Merge3(
             manager.$menuBarLayoutStyle.map { _ in () },
@@ -177,7 +207,19 @@ public final class MenuBarController: NSObject {
         )
         .receive(on: RunLoop.main)
         .sink { [weak self] _ in
+            self?.lastRenderedStatusKey = ""
             self?.updateStatusText()
+        }
+        .store(in: &cancellables)
+
+        Publishers.Merge3(
+            manager.$menuBarAnimationMode.map { _ in () },
+            manager.$isOnBattery.map { _ in () },
+            manager.$isSuspendedForSleepOrLid.map { _ in () }
+        )
+        .receive(on: RunLoop.main)
+        .sink { [weak self] _ in
+            self?.syncAnimationTimer()
         }
         .store(in: &cancellables)
 
@@ -193,68 +235,74 @@ public final class MenuBarController: NSObject {
         .store(in: &cancellables)
 
         NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.configureAnimationTimerForScreen()
-            }
-        }
-
-        NotificationCenter.default.addObserver(
             forName: Notification.Name.NSProcessInfoPowerStateDidChange,
             object: nil,
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.configureAnimationTimerForScreen()
+                self?.syncAnimationTimer()
             }
         }
     }
 
-    private func effectiveDisplayFPS() -> Int {
-        if ProcessInfo.processInfo.isLowPowerModeEnabled {
-            return 60
+    private func effectiveAnimationFPS() -> Int {
+        if manager.isSuspendedForSleepOrLid {
+            return 0
         }
-        let screenMaxFPS = statusItem?.button?.window?.screen?.maximumFramesPerSecond
-            ?? NSScreen.main?.maximumFramesPerSecond
-            ?? 60
-        return max(60, min(120, screenMaxFPS))
+        if targetAngularVelocity <= 5.0 && angularVelocity <= 5.0 {
+            return 0
+        }
+        return manager.menuBarAnimationMode.targetFPS(
+            isOnBattery: manager.isOnBattery,
+            isLowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled
+        )
     }
 
-    private func startAnimationTimer() {
+    private func stopAnimationTimer() {
+        animationTimer?.cancel()
+        animationTimer = nil
+        currentTargetFPS = 0
+        lastTimestamp = 0.0
+    }
+
+    private func syncAnimationTimer() {
+        let fps = effectiveAnimationFPS()
+        if fps <= 0 {
+            stopAnimationTimer()
+            if angularVelocity > 0.0 || currentDisplayedFrameIndex != 0 {
+                angularVelocity = 0.0
+                currentAngle = 0.0
+                if !fanFrames.isEmpty, currentDisplayedFrameIndex != 0 {
+                    currentDisplayedFrameIndex = 0
+                    statusItem?.button?.image = fanFrames[0]
+                }
+            }
+            return
+        }
+
+        if animationTimer != nil && currentTargetFPS == fps {
+            return
+        }
+
+        stopAnimationTimer()
+        currentTargetFPS = fps
+        let intervalMs = max(33, Int((1000.0 / Double(fps)).rounded()))
+        let leewayMs = max(10, intervalMs / 4)
         let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(intervalMs), leeway: .milliseconds(leewayMs))
         timer.setEventHandler { [weak self] in
             self?.animationTick()
         }
         self.animationTimer = timer
-        configureAnimationTimerForScreen()
         timer.resume()
     }
 
-    private func configureAnimationTimerForScreen() {
-        guard let timer = animationTimer else { return }
-        let fps = effectiveDisplayFPS()
-        guard fps != currentTargetFPS else { return }
-        currentTargetFPS = fps
-        // 8,333 µs (8.333ms) on 120Hz ProMotion displays; 16,667 µs (16.667ms) on 60Hz displays
-        let intervalMicros = max(4000, Int((1_000_000.0 / Double(fps)).rounded()))
-        timer.schedule(deadline: .now(), repeating: .microseconds(intervalMicros), leeway: .microseconds(400))
-    }
-
     private func animationTick() {
-        if manager.shouldSuspendForSleepOrClamshell {
-            lastTimestamp = 0.0
+        if manager.isSuspendedForSleepOrLid {
+            syncAnimationTimer()
             return
         }
         guard let button = statusItem?.button else { return }
-
-        // Periodic fallback (~once/sec at 120Hz) in case the status item moved displays without a screen-parameter notification.
-        animationTickCount = animationTickCount &+ 1
-        if animationTickCount % 120 == 0 {
-            configureAnimationTimerForScreen()
-        }
 
         let now = CACurrentMediaTime()
         if lastTimestamp == 0.0 {
@@ -262,24 +310,18 @@ public final class MenuBarController: NSObject {
             return
         }
 
-        let dt = min(0.05, max(0.001, now - lastTimestamp))
+        let dt = min(0.15, max(0.01, now - lastTimestamp))
         lastTimestamp = now
 
         // Smoothly blend angular velocity towards target
         angularVelocity += (targetAngularVelocity - angularVelocity) * min(1.0, dt * 6.0)
 
-        if angularVelocity <= 5.0 {
-            if currentDisplayedFrameIndex != 0 {
-                currentDisplayedFrameIndex = 0
-                currentAngle = 0.0
-                if !fanFrames.isEmpty {
-                    button.image = fanFrames[0]
-                }
-            }
+        if angularVelocity <= 5.0 && targetAngularVelocity <= 5.0 {
+            syncAnimationTimer()
             return
         }
 
-        // Modulo 90.0° (one 4-blade symmetry period) mapped across 120 high-precision frames (0.75° per step)
+        // Modulo 90.0° (one 4-blade symmetry period) mapped across 24 pre-rasterized Retina frames
         currentAngle = (currentAngle + angularVelocity * dt).truncatingRemainder(dividingBy: 90.0)
         guard !fanFrames.isEmpty else { return }
         let frameIndex = Int((currentAngle / 90.0) * Double(fanFrames.count)) % fanFrames.count
@@ -292,7 +334,8 @@ public final class MenuBarController: NSObject {
 
     private func updateAnimationSpeed() {
         if manager.isOverheating {
-            targetAngularVelocity = 360.0 // Fast spin on overheat (~1.0 rev/s, 6°/frame)
+            targetAngularVelocity = 360.0
+            syncAnimationTimer()
             return
         }
 
@@ -300,16 +343,14 @@ public final class MenuBarController: NSObject {
         let avgPct = manager.fans.isEmpty ? 0 : (manager.fans.map(\.percentage).reduce(0, +) / Double(manager.fans.count))
 
         if avgRpm < 100 {
-            targetAngularVelocity = 0.0 // Stationary when fans are stopped / 0 RPM
+            targetAngularVelocity = 0.0
+            syncAnimationTimer()
             return
         }
 
-        // Calibrated smooth rotation speeds (zero stroboscopic jumping, physically continuous):
-        // Idle (~2000 RPM / 0% load)  -> 100 deg/s (~0.28 rev/s, ~1.6° per frame at 60 FPS)
-        // 50% load (~4500 RPM)        -> 190 deg/s (~0.53 rev/s, ~3.1° per frame at 60 FPS)
-        // 100% Turbo (~7800 RPM)      -> 280 deg/s (~0.78 rev/s, ~4.6° per frame at 60 FPS)
         let normalized = max(0.0, min(1.0, avgPct / 100.0))
         targetAngularVelocity = 100.0 + (normalized * 180.0)
+        syncAnimationTimer()
     }
 
     private func updateStatusText() {
@@ -319,22 +360,6 @@ public final class MenuBarController: NSObject {
         let unitSym = manager.tempUnitSymbol
         let fans = manager.fans
         let layoutStyle = manager.menuBarLayoutStyle
-
-        if layoutStyle == .iconOnly {
-            button.title = ""
-            button.imagePosition = .imageOnly
-            return
-        }
-        button.imagePosition = .imageLeading
-
-        if layoutStyle == .tempOnly {
-            let font = NSFont.systemFont(ofSize: 13.0, weight: .regular)
-            button.attributedTitle = NSAttributedString(
-                string: "\(temp)\(unitSym)",
-                attributes: [.font: font]
-            )
-            return
-        }
 
         let leftRpm: Int
         let rightRpm: Int
@@ -357,6 +382,29 @@ public final class MenuBarController: NSObject {
             shouldShowRPM = (leftRpm > 0)
         } else {
             shouldShowRPM = false
+        }
+
+        // Skip rebuilding NSAttributedString & forcing AppKit/WindowServer layout if nothing changed
+        let statusKey = "\(layoutStyle.rawValue)|\(temp)|\(unitSym)|\(leftRpm)|\(rightRpm)|\(fanCount)|\(shouldShowRPM)"
+        if statusKey == lastRenderedStatusKey {
+            return
+        }
+        lastRenderedStatusKey = statusKey
+
+        if layoutStyle == .iconOnly {
+            button.title = ""
+            button.imagePosition = .imageOnly
+            return
+        }
+        button.imagePosition = .imageLeading
+
+        if layoutStyle == .tempOnly {
+            let font = NSFont.systemFont(ofSize: 13.0, weight: .regular)
+            button.attributedTitle = NSAttributedString(
+                string: "\(temp)\(unitSym)",
+                attributes: [.font: font]
+            )
+            return
         }
 
         if layoutStyle == .rpmOnly {
@@ -467,6 +515,9 @@ public final class MenuBarController: NSObject {
             setupPanel()
         }
         guard let panel = popupPanel else { return }
+        visualEffectView?.state = .active
+        attachPopoverContentIfNeeded()
+        manager.setPopoverVisible(true)
 
         let buttonRectInWin = sender.convert(sender.bounds, to: nil)
         let buttonRectOnScreen = win.convertToScreen(buttonRectInWin)
@@ -508,6 +559,9 @@ public final class MenuBarController: NSObject {
 
     private func closePopover() {
         popupPanel?.orderOut(nil)
+        visualEffectView?.state = .inactive
+        detachPopoverContent()
+        manager.setPopoverVisible(false)
         if let monitor = outsideClickMonitor {
             NSEvent.removeMonitor(monitor)
             outsideClickMonitor = nil
@@ -543,6 +597,19 @@ public final class MenuBarController: NSObject {
         let layoutSubItem = NSMenuItem(title: "Menu Bar Layout", action: nil, keyEquivalent: "")
         layoutSubItem.submenu = layoutMenu
         menu.addItem(layoutSubItem)
+
+        // Fan icon animation submenu
+        let animMenu = NSMenu()
+        for animMode in MenuBarAnimationMode.allCases {
+            let item = NSMenuItem(title: animMode.rawValue, action: #selector(didSelectAnimationMode(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = animMode
+            item.state = (manager.menuBarAnimationMode == animMode) ? .on : .off
+            animMenu.addItem(item)
+        }
+        let animSubItem = NSMenuItem(title: "Fan Icon Animation", action: nil, keyEquivalent: "")
+        animSubItem.submenu = animMenu
+        menu.addItem(animSubItem)
 
         // Temperature source submenu
         let tempMenu = NSMenu()
@@ -635,6 +702,14 @@ public final class MenuBarController: NSObject {
         }
     }
 
+    @objc private func didSelectAnimationMode(_ sender: NSMenuItem) {
+        if let animMode = sender.representedObject as? MenuBarAnimationMode {
+            manager.menuBarAnimationMode = animMode
+            manager.saveSettings()
+            syncAnimationTimer()
+        }
+    }
+
     @objc private func didSelectTempSource(_ sender: NSMenuItem) {
         if let source = sender.representedObject as? MenuBarTempSource {
             manager.menuBarTempSource = source
@@ -665,10 +740,13 @@ public final class MenuBarController: NSObject {
         onOpenAbout?()
     }
 
-    @objc private func quitApp() {
+    public func shutdown() {
         closePopover()
-        animationTimer?.cancel()
-        animationTimer = nil
+        stopAnimationTimer()
+    }
+
+    @objc private func quitApp() {
+        shutdown()
         NSApplication.shared.terminate(nil)
     }
 }
