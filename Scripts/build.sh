@@ -56,6 +56,7 @@ swiftc -O \
     Sources/App/Views/ContentView.swift \
     Sources/App/MenuBar/MenuBarPopoverView.swift \
     Sources/App/MenuBar/MenuBarController.swift \
+    Sources/App/SnapshotDirector.swift \
     Sources/App/MainApp.swift \
     "$BUILD_DIR/CSMCBridge.o" \
     -framework Foundation -framework IOKit -framework AppKit -framework SwiftUI -framework ServiceManagement \
@@ -100,9 +101,27 @@ cp "$DIR/Scripts/install-helper.sh" "$APP_DIR/Contents/Resources/install-helper.
 cp "$BIN_DIR/fan-control-helper" "$APP_DIR/Contents/Resources/fan-control-helper" 2>/dev/null || true
 chmod +x "$APP_DIR/Contents/Resources/install-helper.sh" 2>/dev/null || true
 
-codesign --force --deep --sign - "$APP_DIR" 2>/dev/null || true
-codesign --force --sign - "$BIN_DIR/fan-curve-ctl" 2>/dev/null || true
-codesign --force --sign - "$BIN_DIR/fan-control-helper" 2>/dev/null || true
+ENTITLEMENTS="$DIR/Sources/App/Resources/FanControl.entitlements"
+SIGN_ID="${SIGN_IDENTITY:-}"
+if [ -z "$SIGN_ID" ]; then
+    SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | grep -m1 "Developer ID Application" | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+fi
+if [ -z "$SIGN_ID" ]; then
+    SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | grep -m1 "Apple Development" | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+fi
+
+if [ -n "$SIGN_ID" ]; then
+    echo "🔐 Signing binaries and app bundle with: $SIGN_ID"
+    codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$BIN_DIR/fan-curve-ctl"
+    codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$BIN_DIR/fan-control-helper"
+    codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP_DIR/Contents/Resources/fan-control-helper"
+    codesign --force --deep --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" "$APP_DIR"
+else
+    echo "ℹ️  No Apple Developer signing identity found in Keychain; using ad-hoc signature."
+    codesign --force --deep --sign - "$APP_DIR" 2>/dev/null || true
+    codesign --force --sign - "$BIN_DIR/fan-curve-ctl" 2>/dev/null || true
+    codesign --force --sign - "$BIN_DIR/fan-control-helper" 2>/dev/null || true
+fi
 touch "$APP_DIR"
 
 echo "✅ Build complete!"

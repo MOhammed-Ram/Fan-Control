@@ -48,6 +48,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         window.delegate = self
         self.window = window
 
+        if SnapshotDirector.isActive {
+            NSApp.setActivationPolicy(.regular)
+            Task { @MainActor in
+                await SnapshotDirector.run(window: window, manager: self.fanManager, uiState: self.uiState)
+            }
+            return
+        }
+
         // Setup Upper OS Status Bar Item with Interactive Controls
         menuBarController = MenuBarController(manager: fanManager)
         menuBarController?.onOpenWindow = { [weak self] in
@@ -241,10 +249,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
     func applicationWillTerminate(_ notification: Notification) {
         menuBarController?.shutdown()
         fanManager.stopPolling()
-        if smc_is_root() {
-            smc_set_all_auto()
-        } else {
-            _ = HelperClient.shared.setAuto()
+        if !SnapshotDirector.isActive {
+            if smc_is_root() {
+                smc_set_all_auto()
+            } else {
+                _ = HelperClient.shared.setAuto()
+            }
         }
         smc_close()
         sensors_close()
@@ -257,6 +267,14 @@ struct Launcher {
     private static var instanceLockFd: Int32 = -1
 
     static func main() {
+        if SnapshotDirector.isActive {
+            let app = NSApplication.shared
+            let delegate = AppDelegate()
+            app.delegate = delegate
+            app.run()
+            return
+        }
+
         let isBackground = CommandLine.arguments.contains("--background") ||
             CommandLine.arguments.contains("-background")
 

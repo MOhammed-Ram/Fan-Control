@@ -1,183 +1,213 @@
-# Mac Fan Speed Curve Controller (v1.8.0)
+<div align="center">
+  <img src="docs/assets/icon.png" alt="Fan Control for macOS Apple Silicon app icon" width="96" height="96" />
+  <h1>Fan Control for macOS</h1>
+  <p><strong>A free, open-source macOS fan speed curve controller and thermal monitor for Apple Silicon (M1–M4+) &amp; Intel Macs.</strong></p>
+  <p>Native SwiftUI, AppKit, and direct <code>AppleSMC</code> hardware control — custom spline fan curves, real-time CPU &amp; GPU die telemetry, an ultra-low-power Menu Bar companion, and a standalone CLI.</p>
 
-A native macOS fan speed curve controller and thermal monitoring suite designed specifically for Apple Silicon (M1, M2, M3, M4, M5+) and Intel Macs.
+  <p>
+    <a href="https://github.com/MOhammed-Ram/Fan-Control/releases/latest">
+      <img src="https://img.shields.io/github/v/release/MOhammed-Ram/Fan-Control?style=flat-square&color=0A84FF&label=Download" alt="Latest Release" />
+    </a>
+    <img src="https://img.shields.io/badge/macOS-13%2B%20Apple%20Silicon%20%26%20Intel-1D1D1F?style=flat-square&logo=apple&logoColor=white" alt="macOS 13+ Apple Silicon and Intel" />
+    <img src="https://img.shields.io/badge/Swift%20%C2%B7%20SwiftUI%20%C2%B7%20IOKit-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift SwiftUI IOKit" />
+    <img src="https://img.shields.io/badge/Energy-Ultra--Low%20CPU-30D158?style=flat-square" alt="Ultra-Low CPU Energy Impact" />
+    <a href="LICENSE">
+      <img src="https://img.shields.io/github/license/MOhammed-Ram/Fan-Control?style=flat-square&color=6E6E73" alt="MIT License" />
+    </a>
+  </p>
 
-Includes a **modern native SwiftUI GUI application with upper OS status bar (menu bar) companion** and a lightweight **CLI utility (`fan-curve-ctl`)** supported by a safe **Privileged Helper Daemon**.
+  <p>
+    <a href="https://github.com/MOhammed-Ram/Fan-Control/releases/latest"><strong>Download v1.8.0 (.pkg / .dmg)</strong></a>
+    &nbsp;&middot;&nbsp;
+    <a href="https://mohammed-ram.github.io/Fan-Control/"><strong>Website</strong></a>
+    &nbsp;&middot;&nbsp;
+    <a href="#visual-tour"><strong>Screenshots</strong></a>
+    &nbsp;&middot;&nbsp;
+    <a href="#features"><strong>Features</strong></a>
+    &nbsp;&middot;&nbsp;
+    <a href="#cli"><strong>CLI</strong></a>
+    &nbsp;&middot;&nbsp;
+    <a href="#build-from-source"><strong>Build from Source</strong></a>
+  </p>
+</div>
+
+<br />
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.png" />
+    <img src="docs/assets/hero-dark.png" alt="Fan Control for macOS dark and light mode interface showing Apple Silicon SoC CPU and GPU die temperatures, dual fan gauges, and interactive fan speed curve editor" width="92%" />
+  </picture>
+</p>
 
 ---
 
-## 🌟 Upper OS Bar (Menu Bar) Controls & Status
+## Why Fan Control?
 
-The app adds a live status indicator and interactive control panel directly in the macOS upper menu bar:
+macOS lets MacBook Pro and Mac Studio chips climb past 90°C before ramping fans aggressively — causing thermal throttling during builds, local AI inference, 3D renders, and gaming. **Fan Control** is a **100% free, open-source alternative to paid Mac fan controllers** written natively in **Swift, SwiftUI, AppKit, and C/IOKit** with zero Electron overhead and strict hardware failsafes.
 
-- **Ultra-Low-Power Adaptive Menu Bar Engine**: Pre-rasterized 2x Retina fan icon with configurable **Static** (0 wakeups/sec), **Eco** (15 FPS on AC, auto-pauses to Static on Battery, Low Power Mode, or 0 RPM), and **Smooth** (30 FPS) modes — zero background SwiftUI overhead when windows are closed.
-- **Live Status in Menu Bar**: Displays real-time CPU or GPU Die temperature and active fan RPM directly in the top menu bar with customizable layouts (stacked dual-fan, single-line, temperature-only, RPM-only, or icon-only).
-- **Interactive Menu Bar Popover**: Clicking the menu bar item opens an interactive quick-control panel:
-  - **Live Thermals & Gauges**: Readout of CPU average/peak die temperature, GPU Die temperature, thermal pressure state (`Nominal`, `Fair`, `Serious`, `Critical`), and per-fan RPMs.
-  - **Quick Mode Toggles**: Switch between `Auto`, `Curve Control`, `Manual Fixed`, and `100% Turbo` with one click.
-  - **Preset Selector**: Instantly switch between `Silent`, `Balanced`, `Performance`, and `Custom` curves.
-  - **Quick Speed Slider**: Adjust manual target RPM directly from the upper bar.
-  - **One-Click Elevation**: Detects whether the privileged helper is active and allows 1-click activation.
-  - **Open Curve Editor**: Opens the main high-DPI draggable spline curve window.
-- **Persistent Operation**: Closing the main window keeps the upper menu bar icon and background thermal loop actively running.
+| | Highlights |
+| --- | --- |
+| **Interactive Spline Fan Curves** | Drag control points across 30°C–100°C with monotone Catmull-Rom interpolation, hysteresis deadband, acoustic slew-rate limiting, and JSON profile import/export. |
+| **Apple Silicon CPU & GPU Die Sensors** | Direct single-pass `AppleSMC` & `IOHID` telemetry for **CPU Core Average**, **Peak Die**, **GPU Die**, **Battery**, and **NAND SSD** — drive curves by CPU, GPU, or `Max(CPU, GPU)`. |
+| **Independent Dual-Fan Control** | Synchronize both fans or split **Left Fan (CPU)** and **Right Fan (GPU)** with independent curves and manual RPM sliders on MacBook Pro systems. |
+| **Ultra-Low-Power Menu Bar Engine** | Pre-rasterized 2× Retina icon with **Static** (0 wakeups/sec), **Eco** (15 FPS on AC, auto-pauses on Battery/Low Power Mode/0 RPM), and **Smooth** modes; closed windows detach completely for near-zero CPU. |
+| **Hardware-First Safety Watchdogs** | 6-second monotonic helper watchdog (0 wakeups/sec when idle), 100°C emergency 100% ramp cutoff, and automatic **Clamshell & Sleep** handoff back to macOS firmware. |
 
 ---
 
-## 🛠 Features Overview
+## Visual Tour
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/manual-split.png" alt="Fan Control independent Left CPU and Right GPU manual fan speed sliders in dark mode" />
+      <p align="center"><strong>Independent Left / Right Fan Control</strong><br />Unlink dual fans for dedicated CPU &amp; GPU cooling in both Manual Fixed and Curve Control modes.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/hero-light.png" alt="Fan Control native macOS light mode dashboard with real-time gauges and thermal curve" />
+      <p align="center"><strong>Native macOS Light &amp; Dark Appearance</strong><br />Crisp SwiftUI telemetry gauges, live operating puck, and instant preset switching (Silent, Balanced, Performance, Custom).</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top" align="center">
+      <img src="docs/assets/popover-dark.png" alt="Fan Control interactive macOS menu bar popover with live CPU GPU temps, fan RPMs, and quick mode toggles" width="76%" />
+      <p align="center"><strong>Interactive Menu Bar Popover</strong><br />Switch temperature source (Avg, Peak, GPU), toggle control modes, and change presets without opening the main window.</p>
+    </td>
+    <td width="50%" valign="top" align="center">
+      <img src="docs/assets/preferences-dark.png" alt="Fan Control Preferences and Thermal Safety Guards window showing overheat cutoff and hysteresis deadband" width="94%" />
+      <p align="center"><strong>Safety Guards &amp; Energy Controls</strong><br />Configure emergency overheat threshold, hysteresis deadband, battery vs. AC auto-switching, and Menu Bar animation cadence.</p>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Download & Install
+
+### Ready-to-Use macOS Installers (`macOS 13+`, Apple Silicon & Intel)
+
+Grab the latest signed release from [**GitHub Releases**](https://github.com/MOhammed-Ram/Fan-Control/releases/latest) *(or directly from [`build/dist/`](build/dist/))* :
+
+1. **`FanControl-Installer.pkg`** *(Recommended — One-Click Setup)*
+   - Installs `FanControl.app` into `/Applications`, sets up the privileged `com.fancontrol.helper` SMC daemon, and launches the Menu Bar monitor immediately.
+2. **`FanControl.dmg`** *(Disk Image)*
+   - Drag `FanControl.app` into `Applications` (also includes `FanControl-Installer.pkg`). Click **Enable Control** inside the app to authorize hardware writes.
+3. **`FanControl.zip`** *(Portable Archive)* + **`SHA256SUMS.txt`** *(Verification Checksums)*
+
+> **First-launch Gatekeeper note:** Signed with an Apple Development certificate (`Hardened Runtime` + trusted timestamp; not Apple-notarized with a paid Developer ID). If macOS quarantines a download on a different Mac, run once after copying to `/Applications`:
+> ```bash
+> xattr -cr /Applications/FanControl.app
+> ```
+
+---
+
+## Features
 
 - **Interactive Fan Speed Curve Canvas**:
-  - Catmull-Rom spline and linear interpolation across the 30°C–100°C SoC temperature range.
-  - Draggable control nodes with real-time coordinate badges (`Temp °C • Fan %`).
-  - Click anywhere on the canvas to add points; select and delete points.
-  - **Live Operating Puck**: A real-time pulsating indicator that tracks your Mac's current operating point on the curve, showing commanded RPM and percentage.
-- **GPU Die Thermal Sensor & GPU Curve Support**:
-  - Dedicated real-time **GPU Die** temperature telemetry alongside CPU core average, CPU peak, battery, and SSD sensors.
-  - Drive curves from `CPU Average`, `CPU Peak`, `GPU Die`, or `Max(CPU, GPU)`, with optional unlinked dual-fan curves (Left CPU / Right GPU) on dual-fan MacBook Pro systems.
-- **Thermal Profiles & Presets**:
-  - **Silent**: Minimizes noise; keeps fans near idle until 55°C.
-  - **Balanced**: Progressive everyday cooling curve.
-  - **Performance**: Aggressive early cooling ramp to eliminate thermal throttling under compile/render loads.
-  - **Custom**: Fully editable user curve with JSON import/export.
-- **Safety Watchdogs & Failsafes**:
-  - **Emergency Overheat Cutoff**: If sustained SoC temperature exceeds the threshold (default `100°C`, configurable in Preferences), fans automatically ramp to 100% maximum cooling.
-  - **Hysteresis Deadband**: Configurable buffer (`0.5°C`–`5.0°C`) prevents fan hunting/fluttering during rapid temperature changes.
-  - **6-Second Monotonic Helper Watchdog (Zero Idle Wakeups)**: If the GUI app ever crashes, hangs, or disconnects for > 6 seconds while actively overriding fan speeds, the privileged helper uses a monotonic clock watchdog to automatically revert fans to macOS auto firmware control. When idle in `macOS Auto` mode, the helper sleeps with zero periodic wakeups.
-  - **Automatic Clamshell & Sleep Fan Handoff**: Safely hands fan control back to macOS firmware when the system sleeps, displays sleep, or the lid closes without an awake external display, and seamlessly re-engages upon wake.
+  - Monotone Catmull-Rom spline interpolation (zero overshoot/undershoot) across `30°C–100°C`.
+  - Click anywhere to add nodes, drag or nudge with Arrow keys (`←` `→` `↑` `↓`), press `Delete` to remove, and Import/Export custom curves as JSON.
+  - Real-time **Live Operating Puck** tracking current temperature, target percentage, and commanded RPM.
+- **Complete SoC Thermal Telemetry**:
+  - **CPU Core Average**, **Peak CPU Die**, **GPU Die**, **Battery**, and **NAND SSD** temperatures in `°C` or `°F`.
+  - macOS Thermal Pressure indicator (`Nominal`, `Fair`, `Serious`, `Critical`) and 30-sample temperature sparkline.
+- **4 Operating Modes & 4 Curve Presets**:
+  - Modes: `macOS Auto` (strict zero-interference firmware mode), `Curve Control`, `Manual Fixed`, and one-click `100% Turbo`.
+  - Presets: `Silent`, `Balanced`, `Performance`, and `Custom` — with optional **automatic Battery vs. AC Power Adapter switching**.
+- **Low-Power Menu Bar Companion**:
+  - 6 customizable layouts: Stacked Dual (`Macs Fan Control` style), Single Line Avg, Single Line Dual, Temp Only, RPM Only, or Icon Only.
+  - Adaptive polling (`1.0s` UI open → `1.5s` background curve → `2.5s` background auto → `5.0s` sleep) with macOS timer coalescing and zero background SwiftUI view trees.
+- **Defense-in-Depth Safety**:
+  - **100°C Emergency Overheat Cutoff** (configurable `90°C–105°C`) with optional macOS alert notifications.
+  - **6-Second Monotonic Helper Watchdog**: If the GUI crashes or stalls, the privileged daemon restores `macOS Auto` automatically; sleeps with `0 wakeups/sec` when idle.
+  - **Clamshell & Sleep Protection**: Automatically yields fan control to macOS firmware when the lid closes (without an awake external display) or the system sleeps.
+  - **Hardened IPC**: Privileged UNIX socket (`/var/run/fancontrol_helper.sock`, `0o660 root:staff`) with `getpeereid` credential verification, `SO_NOSIGPIPE`, and async-signal-safe shutdown.
 
 ---
 
-## ⚙️ Architecture & Privilege Handling
+<a id="cli"></a>
+## Command Line Interface (`fan-curve-ctl`)
 
-1. **Unprivileged Monitoring**:
-   - SoC CPU and GPU die temperatures are gathered via `IOHIDEventSystemClient` (Apple vendor page `0xFF00`, usage `0x05`, temperature event `0x0F`), querying on-die PMU sensors (`tdie` CPU cores, GPU die sensors, battery gas gauge, NAND SSD) with **no root privileges required**.
-2. **Privileged Hardware Control**:
-   - Modern macOS enforces root privileges for writing to SMC hardware registers.
-   - We implement a privileged helper daemon (`fan-control-helper`) that communicates over a secure local UNIX domain socket (`/var/run/fancontrol_helper.sock`).
-   - The user can click **"Enable Control"** in the app once (which prompts standard macOS Touch ID / password), and the app will control fans seamlessly without ever needing terminal commands.
-3. **Apple Silicon & Intel SMC Fan Writes**:
-   - Writes direct forced-manual mode (`F0md = 1`, `F1md = 1` on dual-fan systems) and target RPM values (`F0Tg`, `F1Tg`) to the Apple SMC with automatic fallback handling across Apple Silicon and Intel hardware, cleanly restoring `F0md = 0` (`auto`) on exit, sleep, or watchdog timeout.
+Fan Control ships with a fast native CLI (`build/bin/fan-curve-ctl`) for scripts, SSH sessions, and terminal monitoring:
 
----
-
-## 📦 Pre-Built Installers (`build/dist/`)
-
-Ready-to-install packages are included directly in the repository under [`build/dist/`](build/dist/):
-
-1. **One-Click macOS Installer (`build/dist/FanControl-Installer.pkg`)** *(Recommended)*:
-   - Installs `FanControl.app` into `/Applications`, installs and registers the privileged SMC helper daemon (`/Library/PrivilegedHelperTools/com.fancontrol.helper`), and launches the app in the Menu Bar.
-2. **Disk Image (`build/dist/FanControl.dmg`)**:
-   - Mountable disk image containing `FanControl.app`, the `Applications` drop link, and `FanControl-Installer.pkg`.
-3. **Portable Archive (`build/dist/FanControl.zip`)**:
-   - Standalone `.zip` archive of `FanControl.app`.
-
----
-
-## 🚀 Quick Start (Build from Source)
-
-### Build Everything
 ```bash
-make build
-# or build all distribution installers (.pkg, .dmg, .zip):
-./Scripts/package.sh
+# Show live CPU/GPU/Battery/SSD temperatures, fan RPMs, and privilege status
+./build/bin/fan-curve-ctl status
+
+# Interactive real-time terminal monitor with ASCII RPM bars
+./build/bin/fan-curve-ctl monitor
+
+# Run a fan curve profile in the terminal (silent | balanced | performance)
+./build/bin/fan-curve-ctl curve balanced
+
+# Set fixed fan speed (use --hold to keep alive past the 6s safety watchdog)
+./build/bin/fan-curve-ctl set 4200 --hold
+./build/bin/fan-curve-ctl set 3600 --fan 0 --hold
+
+# Engage 100% emergency turbo or restore macOS automatic firmware control
+./build/bin/fan-curve-ctl turbo --hold
+./build/bin/fan-curve-ctl auto
 ```
 
-### Run Unit Tests
+---
+
+## Architecture & Hardware Interface
+
+1. **Unprivileged Telemetry (`IOHID` + `AppleSMC`)**: Reads Apple Silicon on-die CPU & GPU sensors (`Tp*`/`Tg*` in a single locked pass) plus battery gas gauge and NAND storage sensors via `IOHIDEventSystemClient` — no root privileges required for monitoring.
+2. **Privileged Helper Daemon (`com.fancontrol.helper`)**: Minimal root `launchd` daemon communicating over `/var/run/fancontrol_helper.sock` (`root:staff 0660`, verified via `getpeereid`). Writes `F0md`/`F1md` (forced manual mode) and `F0Tg`/`F1Tg` (target RPM) directly to `AppleSMC` and restores `auto` cleanly on exit, sleep, lid close, or watchdog timeout.
+3. **Zero Third-Party Dependencies**: Compiled directly with `clang` and `swiftc` against macOS system frameworks (`SwiftUI`, `AppKit`, `IOKit`, `Foundation`, `ServiceManagement`).
+
+---
+
+## Build from Source
+
+Requires **macOS 13+** and **Xcode Command Line Tools** (`swiftc`, `clang`).
+
 ```bash
+git clone https://github.com/MOhammed-Ram/Fan-Control.git
+cd Fan-Control
+
+# Run the 130-assertion unit test suite
 make test-unit
-```
 
-### Launch the App
-```bash
+# Build FanControl.app, fan-control-helper, and fan-curve-ctl (auto-signs via Keychain if available)
+make build
+
+# Build all installers (.pkg, .dmg, .zip, SHA256SUMS.txt)
+./Scripts/package.sh
+
+# Launch the app
 open build/FanControl.app
 ```
 
-The app will appear in your **upper OS bar (menu bar)** and launch the main window!
-
-### (Optional) Install the Privileged Helper Daemon
-You can click **"Enable Control"** directly inside the app, or run from terminal:
+Optional CLI helper install/uninstall:
 ```bash
 sudo ./Scripts/install-helper.sh
-```
-To uninstall the helper and restore system defaults:
-```bash
 sudo ./Scripts/uninstall-helper.sh
 ```
 
 ---
 
-## 💻 Command Line Interface (`fan-curve-ctl`)
+## FAQ
 
-```bash
-# Check current temperatures, fan RPM, and privilege level:
-./build/bin/fan-curve-ctl status
+<details>
+<summary><strong>Which Macs are supported?</strong></summary>
+<p>All Macs running macOS 13 Ventura or newer with controllable hardware fans — including Apple Silicon MacBook Pro (M1, M2, M3, M4, Pro/Max), Mac Studio, Mac mini, and iMac, as well as Intel Macs. Fanless Macs (MacBook Air) run in full temperature monitoring mode.</p>
+</details>
 
-# Live terminal monitor with ASCII meters:
-./build/bin/fan-curve-ctl monitor
+<details>
+<summary><strong>Is it safe to override MacBook fan speeds?</strong></summary>
+<p>Yes. Fan Control enforces hardware min/max RPM bounds, triggers a 100% emergency ramp if sustained SoC temperature hits your critical threshold (default 100°C), hands control back to macOS on sleep/clamshell close, and includes a 6-second monotonic daemon watchdog that automatically reverts to macOS firmware control if the app ever crashes or quits.</p>
+</details>
 
-# Run the curve engine in foreground (uses helper or sudo):
-./build/bin/fan-curve-ctl curve balanced
-
-# Set fixed fan RPM:
-./build/bin/fan-curve-ctl set 4200
-
-# Reset all fans to macOS automatic mode:
-./build/bin/fan-curve-ctl auto
-
-# Emergency 100% full blast:
-./build/bin/fan-curve-ctl turbo
-```
+<details>
+<summary><strong>How does it keep CPU &amp; battery usage so low?</strong></summary>
+<p>When windows are closed, SwiftUI views are completely detached from memory. The Menu Bar uses pre-rasterized 2× Retina bitmaps, defaults to <strong>Eco</strong> mode (pausing icon animation to 0 wakeups/sec on battery, Low Power Mode, or 0 RPM), coalesces polling timers, caches AppleSMC metadata, and sleeps the root helper daemon with zero idle wakeups in Auto mode.</p>
+</details>
 
 ---
 
-## 📂 Project Structure
+## License
 
-```
-Fan-Control/
-├── Makefile                          # Build and convenience shortcuts
-├── README.md                         # Documentation
-├── Scripts/
-│   ├── build.sh                      # Compiles CSMCBridge, Helper, CLI, and App
-│   ├── install-helper.sh             # Privileged helper launchd installer
-│   └── uninstall-helper.sh           # Helper uninstaller
-├── Sources/
-│   ├── Bridge/
-│   │   ├── CSMCBridge.h              # C header for SMC and IOHID interfaces
-│   │   └── CSMCBridge.m              # 80-byte SMC struct & Apple Silicon/Intel SMC client
-│   ├── Common/
-│   │   ├── Models.swift              # CurvePoint, FanProfile, UIState
-│   │   ├── CurveEngine.swift         # Spline math, Catmull-Rom interpolation, hysteresis
-│   │   ├── HelperClient.swift        # UNIX domain socket client for helper
-│   │   ├── ShellEscaping.swift       # POSIX & AppleScript escaping utilities
-│   │   └── FanManager.swift          # Hardware coordinator, polling, watchdog
-│   ├── Helper/
-│   │   └── main.swift                # Privileged helper daemon with 4s monotonic watchdog
-│   ├── App/
-│   │   ├── MainApp.swift             # Application delegate and lifecycle
-│   │   ├── MenuBar/
-│   │   │   ├── MenuBarPopoverView.swift # Upper OS bar interactive controls UI
-│   │   │   └── MenuBarController.swift  # 120Hz ProMotion status item and popover controller
-│   │   └── Views/
-│   │       ├── ContentView.swift     # Main window container
-│   │       ├── CurveEditorView.swift # Interactive Canvas curve editor
-│   │       ├── TelemetryDashboard.swift # Gauges, sparklines, thermals
-│   │       ├── ProfileSelectorView.swift # Presets and mode selectors
-│   │       └── SettingsSheetView.swift  # Preferences and safety limits
-│   └── CLI/
-│       └── main.swift                # CLI utility entry point
-├── Tests/                            # Unit test suite (`make test-unit`)
-└── build/
-    ├── FanControl.app                # Complete signed macOS app bundle (v1.7.0)
-    ├── bin/
-    │   ├── fan-control-helper        # Privileged helper daemon binary
-    │   └── fan-curve-ctl             # Standalone CLI binary
-    └── dist/
-        ├── FanControl-Installer.pkg  # One-click macOS PKG installer
-        ├── FanControl.dmg            # Distributable DMG disk image
-        └── FanControl.zip            # Portable ZIP archive
-```
-
----
-
-## 📄 License
-
-This project is open-source software licensed under the [MIT License](LICENSE).
+Open-source software licensed under the [MIT License](LICENSE).

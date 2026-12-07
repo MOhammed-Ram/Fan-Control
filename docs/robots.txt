@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://mohammed-ram.github.io/Fan-Control/sitemap.xml

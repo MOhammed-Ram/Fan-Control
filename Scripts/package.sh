@@ -15,9 +15,13 @@ echo "════════════════════════�
 echo "        FanControl Distribution Package Builder             "
 echo "════════════════════════════════════════════════════════════"
 
-# 1. Build binaries and app bundle
-echo "🔨 [1/5] Building latest FanControl binaries & app..."
-./Scripts/build.sh
+# 1. Build binaries and app bundle (set SKIP_BUILD=1 to package already-signed artifacts)
+if [ "${SKIP_BUILD:-0}" != "1" ]; then
+    echo "🔨 [1/5] Building latest FanControl binaries & app..."
+    ./Scripts/build.sh
+else
+    echo "⏭️  [1/5] Skipping rebuild (packaging pre-signed binaries & app)..."
+fi
 
 mkdir -p "$DIST_DIR"
 
@@ -98,13 +102,30 @@ dot_clean "$PKG_STAGING" 2>/dev/null || true
 find "$PKG_STAGING" -name "._*" -delete 2>/dev/null || true
 
 OUTPUT_PKG="$DIST_DIR/FanControl-Installer.pkg"
-pkgbuild --root "$PKG_STAGING/root" \
-         --scripts "$PKG_STAGING/scripts" \
-         --filter "/\._" \
-         --identifier "com.macfancontrol.curveapp" \
-         --version "1.8.0" \
-         --install-location "/" \
-         "$OUTPUT_PKG"
+INSTALLER_SIGN_ID="${INSTALLER_SIGN_IDENTITY:-}"
+if [ -z "$INSTALLER_SIGN_ID" ]; then
+    INSTALLER_SIGN_ID="$(security find-identity -v 2>/dev/null | grep -m1 "Developer ID Installer" | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+fi
+
+if [ -n "$INSTALLER_SIGN_ID" ]; then
+    echo "🔐 Signing PKG installer with: $INSTALLER_SIGN_ID"
+    pkgbuild --root "$PKG_STAGING/root" \
+             --scripts "$PKG_STAGING/scripts" \
+             --filter "/\._" \
+             --identifier "com.macfancontrol.curveapp" \
+             --version "1.8.0" \
+             --install-location "/" \
+             --sign "$INSTALLER_SIGN_ID" \
+             "$OUTPUT_PKG"
+else
+    pkgbuild --root "$PKG_STAGING/root" \
+             --scripts "$PKG_STAGING/scripts" \
+             --filter "/\._" \
+             --identifier "com.macfancontrol.curveapp" \
+             --version "1.8.0" \
+             --install-location "/" \
+             "$OUTPUT_PKG"
+fi
 
 rm -rf "$PKG_STAGING"
 echo "✅ PKG Installer created: $OUTPUT_PKG"
@@ -158,12 +179,14 @@ rm -f "$RAW_DMG"
 rm -rf "$DMG_STAGING"
 echo "✅ DMG Installer created: $FINAL_DMG"
 
-# 4. Create .zip Archive
-echo "📦 [4/5] Creating portable ZIP archive..."
+# 4. Create .zip Archive & SHA-256 Checksums
+echo "📦 [4/5] Creating portable ZIP archive & SHA256SUMS.txt..."
 OUTPUT_ZIP="$DIST_DIR/FanControl.zip"
 rm -f "$OUTPUT_ZIP"
 ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$OUTPUT_ZIP"
+(cd "$DIST_DIR" && shasum -a 256 FanControl-Installer.pkg FanControl.dmg FanControl.zip > SHA256SUMS.txt)
 echo "✅ ZIP Archive created: $OUTPUT_ZIP"
+echo "✅ Checksums created:   $DIST_DIR/SHA256SUMS.txt"
 
 # 5. Summary
 echo "════════════════════════════════════════════════════════════"
