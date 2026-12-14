@@ -22,7 +22,7 @@ public final class FanManager: ObservableObject {
     @Published public var criticalThreshold: Double = 100.0
     @Published public var curveTempSource: CurveTempSource = .cpuAverage
     @Published public var menuBarTempSource: MenuBarTempSource = .cpuAverage
-    @Published public var menuBarLayoutStyle: MenuBarLayoutStyle = .stackedDual
+    @Published public var menuBarLayoutStyle: MenuBarLayoutStyle = .tempOverBar
     @Published public var menuBarAnimationMode: MenuBarAnimationMode = .eco
     @Published public var temperatureUnit: TemperatureUnit = .celsius
     @Published public var rampUpRate: Double = 120.0 // Max RPM acceleration per second

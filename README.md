@@ -17,7 +17,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/MOhammed-Ram/Fan-Control/releases/latest"><strong>Download v1.8.0 (.pkg / .dmg)</strong></a>
+    <a href="https://github.com/MOhammed-Ram/Fan-Control/releases/latest"><strong>Download v1.9.0 (.pkg / .dmg)</strong></a>
     &nbsp;&middot;&nbsp;
     <a href="https://mohammed-ram.github.io/Fan-Control/"><strong>Website</strong></a>
     &nbsp;&middot;&nbsp;
@@ -116,7 +116,7 @@ Grab the latest signed release from [**GitHub Releases**](https://github.com/MOh
   - Modes: `macOS Auto` (strict zero-interference firmware mode), `Curve Control`, `Manual Fixed`, and one-click `100% Turbo`.
   - Presets: `Silent`, `Balanced`, `Performance`, and `Custom` — with optional **automatic Battery vs. AC Power Adapter switching**.
 - **Low-Power Menu Bar Companion**:
-  - 6 customizable layouts: Stacked Dual (`Macs Fan Control` style), Single Line Avg, Single Line Dual, Temp Only, RPM Only, or Icon Only.
+  - **11 selectable layouts** — 5 ultra-compact RPM-indicator-only styles (**Fan + Temp over Micro Bar**, **Speed-Ring Fan**, **Speedometer Arc Fan**, **Dual-Fan Micro-Bars**, **Ascending Speed Bars**) plus full numeric & minimal layouts (Stacked Dual, Single Line Avg/Dual, Temp Only, RPM Only, Icon Only).
   - Adaptive polling (`1.0s` UI open → `1.5s` background curve → `2.5s` background auto → `5.0s` sleep) with macOS timer coalescing and zero background SwiftUI view trees.
 - **Defense-in-Depth Safety**:
   - **100°C Emergency Overheat Cutoff** (configurable `90°C–105°C`) with optional macOS alert notifications.

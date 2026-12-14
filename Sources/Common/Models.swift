@@ -209,6 +209,14 @@ public enum CurveTempSource: String, CaseIterable, Identifiable, Codable {
 
 // MARK: - Menu Bar Layout Style
 public enum MenuBarLayoutStyle: String, CaseIterable, Identifiable, Codable {
+    // Compact RPM-Indicator-Only Layouts (Temp + visual load indicator, no RPM digits)
+    case tempOverBar = "Compact: Fan + Temp over Micro Bar"
+    case speedRingTemp = "Compact: Speed-Ring Fan + Temp"
+    case speedArcTemp = "Compact: Speedometer Arc Fan + Temp"
+    case dualBarsTemp = "Compact: Dual-Fan Micro-Bars + Temp"
+    case speedStepsTemp = "Compact: Ascending Speed Bars + Temp"
+
+    // Full Numeric & Minimal Layouts
     case stackedDual = "Stacked Dual (Macs Fan Control style)"
     case singleLineAvg = "Single Line Average"
     case singleLineDual = "Single Line Both Fans"
@@ -217,6 +225,40 @@ public enum MenuBarLayoutStyle: String, CaseIterable, Identifiable, Codable {
     case iconOnly = "Minimal: Fan Icon Only"
 
     public var id: String { rawValue }
+
+    public var isIndicatorStyle: Bool {
+        switch self {
+        case .tempOverBar, .speedRingTemp, .speedArcTemp, .dualBarsTemp, .speedStepsTemp:
+            return true
+        case .stackedDual, .singleLineAvg, .singleLineDual, .tempOnly, .rpmOnly, .iconOnly:
+            return false
+        }
+    }
+
+    public var usesAnimatedFanIcon: Bool {
+        switch self {
+        case .dualBarsTemp, .speedStepsTemp:
+            return false
+        default:
+            return true
+        }
+    }
+
+    public var shortDescription: String {
+        switch self {
+        case .tempOverBar: return "Full fan icon + temp with sleek horizontal load bar underneath (~50 pt)"
+        case .speedRingTemp: return "360° circular speed ring around fan icon + temp (~54 pt)"
+        case .speedArcTemp: return "250° open speedometer arc around fan icon + temp (~54 pt)"
+        case .dualBarsTemp: return "Two vertical bars showing Left (CPU) & Right (GPU) load + temp (~48 pt)"
+        case .speedStepsTemp: return "4 ascending signal-style speed bars (Off/Low/Med/High/Max) + temp (~52 pt)"
+        case .stackedDual: return "Two-line Left/Right numeric RPMs beside temperature (~112 pt)"
+        case .singleLineAvg: return "Single line showing temperature and average RPM"
+        case .singleLineDual: return "Single line showing both Left/Right RPMs and temperature"
+        case .tempOnly: return "Fan icon + temperature only"
+        case .rpmOnly: return "Fan icon + numeric RPM only"
+        case .iconOnly: return "Minimal fan icon only"
+        }
+    }
 }
 
 // MARK: - Menu Bar Fan Icon Animation Mode

@@ -396,21 +396,91 @@ public struct SettingsSheetView: View {
 
                             Divider()
 
-                            Text("Status Bar Fan Speed Layout:")
+                            Text("Status Bar Layout Style:")
                                 .font(.subheadline)
 
-                            Picker("", selection: Binding(
-                                get: { manager.menuBarLayoutStyle },
-                                set: {
-                                    manager.menuBarLayoutStyle = $0
-                                    manager.saveSettings()
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Compact RPM Indicators (No RPM Digits)")
+                                    .font(.caption)
+                                    .fontWeight(.semibold)
+                                    .foregroundColor(.accentColor)
+
+                                ForEach(MenuBarLayoutStyle.allCases.filter(\.isIndicatorStyle)) { layout in
+                                    let isSelected = (manager.menuBarLayoutStyle == layout)
+                                    Button(action: {
+                                        manager.menuBarLayoutStyle = layout
+                                        manager.saveSettings()
+                                    }) {
+                                        HStack(alignment: .center, spacing: 8) {
+                                            Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
+                                                .font(.system(size: 12))
+                                                .foregroundColor(isSelected ? .accentColor : .secondary)
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(layout.rawValue.replacingOccurrences(of: "Compact: ", with: ""))
+                                                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                                                    .foregroundColor(.primary)
+                                                Text(layout.shortDescription)
+                                                    .font(.system(size: 10.5))
+                                                    .foregroundColor(.secondary)
+                                            }
+                                            Spacer()
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 7)
+                                                .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.03))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 7)
+                                                        .stroke(isSelected ? Color.accentColor.opacity(0.45) : Color.clear, lineWidth: 1)
+                                                )
+                                        )
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                            )) {
-                                ForEach(MenuBarLayoutStyle.allCases) { layout in
-                                    Text(layout.rawValue).tag(layout)
+
+                                Text("Full Numeric & Minimal Layouts")
+                                    .font(.caption)
+                                    .fontWeight(.semibold)
+                                    .foregroundColor(.secondary)
+                                    .padding(.top, 4)
+
+                                ForEach(MenuBarLayoutStyle.allCases.filter { !$0.isIndicatorStyle }) { layout in
+                                    let isSelected = (manager.menuBarLayoutStyle == layout)
+                                    Button(action: {
+                                        manager.menuBarLayoutStyle = layout
+                                        manager.saveSettings()
+                                    }) {
+                                        HStack(alignment: .center, spacing: 8) {
+                                            Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
+                                                .font(.system(size: 12))
+                                                .foregroundColor(isSelected ? .accentColor : .secondary)
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(layout.rawValue)
+                                                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                                                    .foregroundColor(.primary)
+                                                Text(layout.shortDescription)
+                                                    .font(.system(size: 10.5))
+                                                    .foregroundColor(.secondary)
+                                            }
+                                            Spacer()
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 7)
+                                                .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.03))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 7)
+                                                        .stroke(isSelected ? Color.accentColor.opacity(0.45) : Color.clear, lineWidth: 1)
+                                                )
+                                        )
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
-                            .pickerStyle(.radioGroup)
 
                             Divider()
 
@@ -636,11 +706,11 @@ public struct SettingsSheetView: View {
 
 public enum AppVersionInfo {
     public static var shortVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.8.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.9.0"
     }
 
     public static var buildNumber: String {
-        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "9"
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "10"
     }
 
     public static var formattedVersion: String {

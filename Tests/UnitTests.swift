@@ -232,6 +232,19 @@ suite("MenuBarAnimationMode — Energy-Aware FPS Policy") {
     check(MenuBarAnimationMode.smooth.targetFPS(isOnBattery: false, isLowPowerMode: true) == 0, "Smooth mode pauses to 0 FPS in Low Power Mode")
 }
 
+suite("MenuBarLayoutStyle — Compact Indicator & Legacy Layout Metadata") {
+    check(MenuBarLayoutStyle.allCases.count == 11, "All 11 menu bar layouts are registered")
+    check(MenuBarLayoutStyle.allCases.filter(\.isIndicatorStyle).count == 5, "5 compact RPM-indicator layouts exist")
+    check(!MenuBarLayoutStyle.dualBarsTemp.usesAnimatedFanIcon, "Dual-fan micro-bars needs zero fan animation wakeups")
+    check(!MenuBarLayoutStyle.speedStepsTemp.usesAnimatedFanIcon, "Ascending speed bars needs zero fan animation wakeups")
+    check(MenuBarLayoutStyle.tempOverBar.usesAnimatedFanIcon, "Temp over micro bar uses animated fan icon")
+    check(MenuBarLayoutStyle.speedRingTemp.usesAnimatedFanIcon, "Speed-ring fan uses animated fan icon")
+    check(MenuBarLayoutStyle.speedArcTemp.usesAnimatedFanIcon, "Speedometer arc fan uses animated fan icon")
+    for style in MenuBarLayoutStyle.allCases {
+        check(MenuBarLayoutStyle(rawValue: style.rawValue) == style, "Layout '\(style.rawValue)' round-trips rawValue")
+    }
+}
+
 // MARK: - Summary
 
 print("────────────────────────────────────────────────────────────")
