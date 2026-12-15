@@ -231,6 +231,7 @@ public final class MenuBarController: NSObject {
         )
         .receive(on: RunLoop.main)
         .sink { [weak self] _ in
+            self?.updateAnimationSpeed()
             self?.syncAnimationTimer()
         }
         .store(in: &cancellables)
@@ -577,23 +578,19 @@ public final class MenuBarController: NSObject {
     }
 
     private func updateAnimationSpeed() {
-        if manager.isOverheating {
-            targetAngularVelocity = 360.0
-            syncAnimationTimer()
-            return
-        }
+        let avgRpm = manager.fans.isEmpty ? 0.0 : (manager.fans.map(\.currentRPM).reduce(0, +) / Double(manager.fans.count))
+        let avgMaxRpm = manager.fans.isEmpty ? 6500.0 : (manager.fans.map(\.maxRPM).reduce(0, +) / Double(manager.fans.count))
+        let configuredFPS = manager.menuBarAnimationMode.targetFPS(
+            isOnBattery: manager.isOnBattery,
+            isLowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled
+        )
 
-        let avgRpm = manager.fans.isEmpty ? 0 : (manager.fans.map(\.currentRPM).reduce(0, +) / Double(manager.fans.count))
-        let avgPct = manager.fans.isEmpty ? 0 : (manager.fans.map(\.percentage).reduce(0, +) / Double(manager.fans.count))
-
-        if avgRpm < 100 {
-            targetAngularVelocity = 0.0
-            syncAnimationTimer()
-            return
-        }
-
-        let normalized = max(0.0, min(1.0, avgPct / 100.0))
-        targetAngularVelocity = 100.0 + (normalized * 180.0)
+        targetAngularVelocity = MenuBarAnimationMode.angularVelocityForRPMRatio(
+            rpm: avgRpm,
+            maxRPM: avgMaxRpm > 0 ? avgMaxRpm : 6500.0,
+            isOverheating: manager.isOverheating,
+            fps: max(15, configuredFPS)
+        )
         syncAnimationTimer()
     }
 

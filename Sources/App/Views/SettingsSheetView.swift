@@ -411,7 +411,7 @@ public struct SettingsSheetView: View {
                                         manager.menuBarLayoutStyle = layout
                                         manager.saveSettings()
                                     }) {
-                                        HStack(alignment: .center, spacing: 8) {
+                                        HStack(alignment: .center, spacing: 10) {
                                             Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
                                                 .font(.system(size: 12))
                                                 .foregroundColor(isSelected ? .accentColor : .secondary)
@@ -422,11 +422,13 @@ public struct SettingsSheetView: View {
                                                 Text(layout.shortDescription)
                                                     .font(.system(size: 10.5))
                                                     .foregroundColor(.secondary)
+                                                    .fixedSize(horizontal: false, vertical: true)
                                             }
-                                            Spacer()
+                                            Spacer(minLength: 8)
+                                            MenuBarLayoutPreviewBadge(layout: layout, manager: manager)
                                         }
                                         .padding(.horizontal, 8)
-                                        .padding(.vertical, 5)
+                                        .padding(.vertical, 6)
                                         .background(
                                             RoundedRectangle(cornerRadius: 7)
                                                 .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.03))
@@ -452,7 +454,7 @@ public struct SettingsSheetView: View {
                                         manager.menuBarLayoutStyle = layout
                                         manager.saveSettings()
                                     }) {
-                                        HStack(alignment: .center, spacing: 8) {
+                                        HStack(alignment: .center, spacing: 10) {
                                             Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
                                                 .font(.system(size: 12))
                                                 .foregroundColor(isSelected ? .accentColor : .secondary)
@@ -463,11 +465,13 @@ public struct SettingsSheetView: View {
                                                 Text(layout.shortDescription)
                                                     .font(.system(size: 10.5))
                                                     .foregroundColor(.secondary)
+                                                    .fixedSize(horizontal: false, vertical: true)
                                             }
-                                            Spacer()
+                                            Spacer(minLength: 8)
+                                            MenuBarLayoutPreviewBadge(layout: layout, manager: manager)
                                         }
                                         .padding(.horizontal, 8)
-                                        .padding(.vertical, 5)
+                                        .padding(.vertical, 6)
                                         .background(
                                             RoundedRectangle(cornerRadius: 7)
                                                 .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.03))
@@ -706,11 +710,11 @@ public struct SettingsSheetView: View {
 
 public enum AppVersionInfo {
     public static var shortVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.9.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.9.1"
     }
 
     public static var buildNumber: String {
-        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "10"
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "11"
     }
 
     public static var formattedVersion: String {
@@ -808,6 +812,257 @@ public struct AboutSheetView: View {
         }
         .padding(22)
         .frame(width: 380, height: 390)
+    }
+}
+
+private struct MenuBarLayoutPreviewBadge: View {
+    let layout: MenuBarLayoutStyle
+    @ObservedObject var manager: FanManager
+
+    private var sampleTempText: String {
+        let t = manager.currentDisplayIntTemp
+        return "\(t)\(manager.tempUnitSymbol)"
+    }
+
+    // Use live fan load when spinning, otherwise a vivid 62% (or 48%/74% split) demo so gauges are clearly visible
+    private var leftLoad: Double {
+        if let f0 = manager.fans.first, f0.currentRPM >= 100.0 {
+            return max(0.08, min(1.0, f0.percentage / 100.0))
+        }
+        return 0.55
+    }
+
+    private var rightLoad: Double {
+        if manager.fans.count >= 2, manager.fans[1].currentRPM >= 100.0 {
+            return max(0.08, min(1.0, manager.fans[1].percentage / 100.0))
+        }
+        return 0.78
+    }
+
+    private var avgLoad: Double {
+        if !manager.fans.isEmpty, manager.fans.contains(where: { $0.currentRPM >= 100.0 }) {
+            let avg = manager.fans.map(\.percentage).reduce(0, +) / Double(manager.fans.count)
+            return max(0.08, min(1.0, avg / 100.0))
+        }
+        return 0.62
+    }
+
+    private var sampleLeftRPM: Int {
+        if let f0 = manager.fans.first, f0.displayRPM > 0 { return f0.displayRPM }
+        return 4215
+    }
+
+    private var sampleRightRPM: Int {
+        if manager.fans.count >= 2, manager.fans[1].displayRPM > 0 { return manager.fans[1].displayRPM }
+        return sampleLeftRPM
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            previewContent
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 24)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.24, green: 0.32, blue: 0.42),
+                            Color(red: 0.28, green: 0.36, blue: 0.46)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(Color.white.opacity(0.18), lineWidth: 0.75)
+                )
+        )
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private var previewContent: some View {
+        switch layout {
+        case .tempOverBar:
+            MiniFanBladeGlyph(size: 13)
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(sampleTempText)
+                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                    .foregroundColor(.white)
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.28))
+                        .frame(width: 26, height: 2.5)
+                    Capsule()
+                        .fill(Color.white)
+                        .frame(width: max(4, 26 * avgLoad), height: 2.5)
+                }
+            }
+
+        case .speedRingTemp:
+            ZStack {
+                Circle()
+                    .stroke(Color.white.opacity(0.28), lineWidth: 1.7)
+                    .frame(width: 15, height: 15)
+                Circle()
+                    .trim(from: 0, to: avgLoad)
+                    .stroke(Color.white, style: StrokeStyle(lineWidth: 1.7, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: 15, height: 15)
+                MiniFanBladeGlyph(size: 9)
+            }
+            Text(sampleTempText)
+                .font(.system(size: 11.5, weight: .regular).monospacedDigit())
+                .foregroundColor(.white)
+
+        case .speedArcTemp:
+            ZStack {
+                Circle()
+                    .trim(from: 0, to: 250.0 / 360.0)
+                    .stroke(Color.white.opacity(0.28), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                    .rotationEffect(.degrees(145))
+                    .frame(width: 15, height: 15)
+                Circle()
+                    .trim(from: 0, to: (250.0 / 360.0) * avgLoad)
+                    .stroke(Color.white, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                    .rotationEffect(.degrees(145))
+                    .frame(width: 15, height: 15)
+                MiniFanBladeGlyph(size: 8.5)
+            }
+            Text(sampleTempText)
+                .font(.system(size: 11.5, weight: .regular).monospacedDigit())
+                .foregroundColor(.white)
+
+        case .dualBarsTemp:
+            HStack(alignment: .bottom, spacing: 2.5) {
+                ForEach(0..<2, id: \.self) { idx in
+                    let pct = (idx == 0) ? leftLoad : rightLoad
+                    ZStack(alignment: .bottom) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.28))
+                            .frame(width: 3.2, height: 13)
+                        Capsule()
+                            .fill(Color.white)
+                            .frame(width: 3.2, height: max(3, 13 * pct))
+                    }
+                }
+            }
+            Text(sampleTempText)
+                .font(.system(size: 11.5, weight: .regular).monospacedDigit())
+                .foregroundColor(.white)
+
+        case .speedStepsTemp:
+            let litCount = min(4, max(1, Int(ceil(avgLoad * 4.0))))
+            HStack(alignment: .bottom, spacing: 1.8) {
+                ForEach(0..<4, id: \.self) { idx in
+                    let heights: [CGFloat] = [4, 7, 10, 13]
+                    Capsule()
+                        .fill(Color.white.opacity(idx < litCount ? 1.0 : 0.28))
+                        .frame(width: 2.5, height: heights[idx])
+                }
+            }
+            Text(sampleTempText)
+                .font(.system(size: 11.5, weight: .regular).monospacedDigit())
+                .foregroundColor(.white)
+
+        case .stackedDual:
+            MiniFanBladeGlyph(size: 13)
+            VStack(alignment: .leading, spacing: -1) {
+                Text("\(String(sampleLeftRPM)) rpm")
+                    .font(.system(size: 7.5, weight: .regular).monospacedDigit())
+                    .foregroundColor(.white)
+                Text("\(String(sampleRightRPM)) rpm")
+                    .font(.system(size: 7.5, weight: .regular).monospacedDigit())
+                    .foregroundColor(.white)
+            }
+            Text(sampleTempText)
+                .font(.system(size: 11, weight: .regular).monospacedDigit())
+                .foregroundColor(.white)
+
+        case .singleLineAvg:
+            MiniFanBladeGlyph(size: 13)
+            Text("\(sampleTempText) • \(String(sampleLeftRPM))")
+                .font(.system(size: 10.5, weight: .regular).monospacedDigit())
+                .foregroundColor(.white)
+
+        case .singleLineDual:
+            MiniFanBladeGlyph(size: 13)
+            Text("\(String(sampleLeftRPM))/\(String(sampleRightRPM)) • \(sampleTempText)")
+                .font(.system(size: 9.5, weight: .regular).monospacedDigit())
+                .foregroundColor(.white)
+
+        case .tempOnly:
+            MiniFanBladeGlyph(size: 13)
+            Text(sampleTempText)
+                .font(.system(size: 11.5, weight: .regular).monospacedDigit())
+                .foregroundColor(.white)
+
+        case .rpmOnly:
+            MiniFanBladeGlyph(size: 13)
+            Text("\(String(sampleLeftRPM)) RPM")
+                .font(.system(size: 10.5, weight: .regular).monospacedDigit())
+                .foregroundColor(.white)
+
+        case .iconOnly:
+            MiniFanBladeGlyph(size: 14)
+        }
+    }
+}
+
+private struct MiniFanBladeGlyph: View {
+    let size: CGFloat
+
+    private static let cachedFanIcon: NSImage = {
+        let logical = NSSize(width: 16, height: 16)
+        let scale = 2
+        let px = Int(logical.width) * scale
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: px,
+            height: px,
+            bitsPerComponent: 8,
+            bytesPerRow: px * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return NSImage(size: logical)
+        }
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+        ctx.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+        ctx.translateBy(x: logical.width / 2.0, y: logical.height / 2.0)
+        ctx.rotate(by: -0.25)
+
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fillEllipse(in: CGRect(x: -2.0, y: -2.0, width: 4.0, height: 4.0))
+        for b in 0..<4 {
+            ctx.saveGState()
+            ctx.rotate(by: CGFloat(b) * (.pi / 2.0))
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: -1.2, y: 1.5))
+            path.addQuadCurve(to: CGPoint(x: -2.2, y: 5.8), control: CGPoint(x: -2.8, y: 3.5))
+            path.addArc(center: CGPoint(x: 0, y: 5.8), radius: 2.2, startAngle: .pi, endAngle: 0, clockwise: true)
+            path.addQuadCurve(to: CGPoint(x: 1.2, y: 1.5), control: CGPoint(x: 2.8, y: 3.5))
+            path.closeSubpath()
+            ctx.addPath(path)
+            ctx.fillPath()
+            ctx.restoreGState()
+        }
+        if let cg = ctx.makeImage() {
+            return NSImage(cgImage: cg, size: logical)
+        }
+        return NSImage(size: logical)
+    }()
+
+    var body: some View {
+        Image(nsImage: Self.cachedFanIcon)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: size, height: size)
     }
 }
 

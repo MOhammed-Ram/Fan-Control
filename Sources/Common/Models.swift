@@ -288,6 +288,26 @@ public enum MenuBarAnimationMode: String, CaseIterable, Identifiable, Codable {
             return isOnBattery ? 15 : 30
         }
     }
+
+    /// Computes Menu Bar fan icon angular velocity (deg/sec) proportional to the actual RPM ratio (`rpm / maxRPM`),
+    /// clamped safely below the 4-blade Nyquist aliasing limit for the active frame rate.
+    public static func angularVelocityForRPMRatio(
+        rpm: Double,
+        maxRPM: Double,
+        isOverheating: Bool,
+        fps: Int
+    ) -> Double {
+        guard rpm >= 100.0, maxRPM > 0.0 else { return 0.0 }
+        let ratio = max(0.0, min(1.0, rpm / maxRPM))
+        let effectiveFPS = max(15, fps)
+        // Stay below 28° per frame (< 1/3 of 90° 4-blade spacing) to prevent stroboscopic backward aliasing
+        let maxSafeVel = min(540.0, Double(effectiveFPS) * 28.0)
+        if isOverheating {
+            return maxSafeVel
+        }
+        let minVel = 25.0
+        return minVel + pow(ratio, 1.15) * (maxSafeVel - minVel)
+    }
 }
 
 // MARK: - Thermal Data

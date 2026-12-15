@@ -230,6 +230,18 @@ suite("MenuBarAnimationMode — Energy-Aware FPS Policy") {
     check(MenuBarAnimationMode.smooth.targetFPS(isOnBattery: false, isLowPowerMode: false) == 30, "Smooth mode runs at 30 FPS on AC")
     check(MenuBarAnimationMode.smooth.targetFPS(isOnBattery: true, isLowPowerMode: false) == 15, "Smooth mode drops to 15 FPS on battery")
     check(MenuBarAnimationMode.smooth.targetFPS(isOnBattery: false, isLowPowerMode: true) == 0, "Smooth mode pauses to 0 FPS in Low Power Mode")
+
+    // RPM-ratio proportional angular velocity tests
+    let vStopped = MenuBarAnimationMode.angularVelocityForRPMRatio(rpm: 0, maxRPM: 6500, isOverheating: false, fps: 15)
+    let vIdle = MenuBarAnimationMode.angularVelocityForRPMRatio(rpm: 1200, maxRPM: 6500, isOverheating: false, fps: 15)
+    let vMid = MenuBarAnimationMode.angularVelocityForRPMRatio(rpm: 3250, maxRPM: 6500, isOverheating: false, fps: 15)
+    let vMax15 = MenuBarAnimationMode.angularVelocityForRPMRatio(rpm: 6500, maxRPM: 6500, isOverheating: false, fps: 15)
+    let vMax30 = MenuBarAnimationMode.angularVelocityForRPMRatio(rpm: 6500, maxRPM: 6500, isOverheating: false, fps: 30)
+    checkApprox(vStopped, 0.0, "Stopped fan (< 100 RPM) has 0 deg/s rotation")
+    check(vIdle > 40.0 && vIdle < 120.0, "Idle fan spins gently (\(vIdle) deg/s)")
+    check(vMid > vIdle * 2.0, "50% RPM ratio spins noticeably faster than idle (\(vMid) vs \(vIdle))")
+    check(vMax15 > vMid * 1.5 && vMax15 <= 420.0, "100% RPM at 15fps stays safely below Nyquist aliasing limit (\(vMax15))")
+    check(vMax30 > vMax15 && vMax30 <= 540.0, "100% RPM at 30fps reaches higher smooth peak velocity (\(vMax30))")
 }
 
 suite("MenuBarLayoutStyle — Compact Indicator & Legacy Layout Metadata") {

@@ -160,6 +160,14 @@ enum SnapshotDirector {
         prefsWindow.makeKeyAndOrderFront(nil)
         await pause(800)
         captureWindow(prefsWindow, name: "preferences-dark.png")
+
+        // 6. Scroll Preferences down to the Menu Bar & Display Units section to capture layout preview badges
+        if let scrollView = findScrollView(in: prefsWindow.contentView) {
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: 1260))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+            await pause(500)
+            captureWindow(prefsWindow, name: "preferences-menubar.png")
+        }
         prefsWindow.orderOut(nil)
 
         // Restore user defaults cleanly
@@ -174,6 +182,15 @@ enum SnapshotDirector {
 
     private static func pause(_ ms: Int) async {
         try? await Task.sleep(nanoseconds: UInt64(ms) * 1_000_000)
+    }
+
+    private static func findScrollView(in view: NSView?) -> NSScrollView? {
+        guard let view else { return nil }
+        if let sv = view as? NSScrollView { return sv }
+        for sub in view.subviews {
+            if let found = findScrollView(in: sub) { return found }
+        }
+        return nil
     }
 
     private static func captureWindow(_ window: NSWindow, name: String) {

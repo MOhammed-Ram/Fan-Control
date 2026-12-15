@@ -113,7 +113,7 @@ if [ -n "$INSTALLER_SIGN_ID" ]; then
              --scripts "$PKG_STAGING/scripts" \
              --filter "/\._" \
              --identifier "com.macfancontrol.curveapp" \
-             --version "1.9.0" \
+             --version "1.9.1" \
              --install-location "/" \
              --sign "$INSTALLER_SIGN_ID" \
              "$OUTPUT_PKG"
@@ -122,7 +122,7 @@ else
              --scripts "$PKG_STAGING/scripts" \
              --filter "/\._" \
              --identifier "com.macfancontrol.curveapp" \
-             --version "1.9.0" \
+             --version "1.9.1" \
              --install-location "/" \
              "$OUTPUT_PKG"
 fi

@@ -17,7 +17,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/MOhammed-Ram/Fan-Control/releases/latest"><strong>Download v1.9.0 (.pkg / .dmg)</strong></a>
+    <a href="https://github.com/MOhammed-Ram/Fan-Control/releases/latest"><strong>Download v1.9.1 (.pkg / .dmg)</strong></a>
     &nbsp;&middot;&nbsp;
     <a href="https://mohammed-ram.github.io/Fan-Control/"><strong>Website</strong></a>
     &nbsp;&middot;&nbsp;
